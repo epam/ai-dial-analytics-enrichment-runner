@@ -2,7 +2,7 @@ plugins {
     id 'java'
     id 'checkstyle'
     id 'io.freefair.lombok' version '9.5.0'
-    id 'org.springframework.boot' version '4.0.8'
+    id 'org.springframework.boot' version '4.0.10'
 }
 
 group = 'com.epam.aidial'
@@ -25,7 +25,7 @@ configurations {
 }
 
 checkstyle {
-    toolVersion = '10.21.4'
+    toolVersion = '14.5.0'
     configDirectory = file("$rootProject.projectDir/checkstyle")
     configProperties['org.checkstyle.google.suppressionfilter.config'] =
             file("$rootDir/checkstyle/checkstyle-suppressions.xml")
@@ -67,6 +67,10 @@ dependencies {
         exclude group: 'org.apache.httpcomponents', module: 'httpcore'
         exclude group: 'com.google.http-client', module: 'google-http-client-apache-v2'
     }
+    // ASM arrives through the connector's jnr-ffi (and json-smart in tests). Versions before 9.11 allow memory/CPU
+    // exhaustion on crafted class files (CVE-2026-110257, CVE-2026-110258, CVE-2026-110260, CVE-2026-110261,
+    // CVE-2026-110263, CVE-2026-110591). The BOM moves asm-commons, -tree, -analysis and -util with asm itself.
+    runtimeOnly platform('org.ow2.asm:asm-bom:9.11.1')
 
     implementation('org.springframework.boot:spring-boot-starter-log4j2') {
         exclude group: 'org.apache.logging.log4j'
@@ -116,7 +120,7 @@ dependencies {
     implementation 'com.github.kagkarlsson:db-scheduler:15.6.0'
     // db-scheduler's JacksonSerializer serializes task data with Jackson 2 (com.fasterxml). Boot 4's
     // primary mapper is Jackson 3 (tools.jackson), so Jackson 2 databind is added explicitly for the
-    // serializer. Version comes from the CVE constraint below.
+    // serializer. BOM-managed (Boot's Jackson 2 BOM).
     implementation 'com.fasterxml.jackson.core:jackson-databind'
 
     // JSONata evaluation for input/output field mapping. Pinned to the SAME version ADAS uses so a
@@ -161,31 +165,19 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
     constraints {
-        // All three embedded-Tomcat modules move together: only -core carries the CVEs, but
-        // -websocket and -el share its internals and must not lag behind the BOM-managed line.
-        implementation('org.apache.tomcat.embed:tomcat-embed-core:11.0.25') {
-            because('CVE-2026-65182, CVE-2026-65905, CVE-2026-68525')
+        // Tomcat and Jackson need no constraint here: the Boot 4.0.10 BOM already manages patched lines.
+        // Boot 4.0.10 manages 42.7.14; 42.7.15 fixes the SQL injection, fail-open and NUL-byte handling issues.
+        implementation('org.postgresql:postgresql:42.7.15') {
+            because('CVE-2026-42198, CVE-2026-54291, CVE-2026-107314, CVE-2026-107315, CVE-2026-134841..CVE-2026-134848')
         }
-        implementation('org.apache.tomcat.embed:tomcat-embed-websocket:11.0.25') {
-            because('kept in lockstep with tomcat-embed-core')
+        // Conscrypt (transitive from the Cloud SQL connector's google-cloud-sql and grpc-alts): versions
+        // before 2.10.0 validate certificates improperly.
+        implementation('org.conscrypt:conscrypt-openjdk-uber:2.10.0') {
+            because('CVE-2026-132784')
         }
-        implementation('org.apache.tomcat.embed:tomcat-embed-el:11.0.25') {
-            because('kept in lockstep with tomcat-embed-core')
-        }
-        implementation('com.fasterxml.jackson.core:jackson-databind:2.21.7') {
-            because('CVE-2026-54512, CVE-2026-54513, CVE-2026-68497, CVE-2026-91776, CVE-2026-91777')
-        }
-        implementation('com.fasterxml.jackson.core:jackson-core:2.21.7') {
-            because('CVE-2026-89407, CVE-2026-89425')
-        }
-        implementation('tools.jackson.core:jackson-databind:3.1.7') {
-            because('CVE-2026-54512, CVE-2026-54513, CVE-2026-68497, CVE-2026-91776, CVE-2026-91777')
-        }
-        implementation('tools.jackson.core:jackson-core:3.1.7') {
-            because('CVE-2026-89407, CVE-2026-89425')
-        }
-        implementation('org.postgresql:postgresql:42.7.12') {
-            because('CVE-2026-42198, CVE-2026-54291')
+        // Objenesis (test-only, transitive from Mockito): versions before 3.6 map a symbolic name to the wrong object.
+        testImplementation('org.objenesis:objenesis:3.6') {
+            because('CVE-2026-116486')
         }
     }
 }

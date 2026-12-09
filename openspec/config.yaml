@@ -16,7 +16,7 @@ context: |
   enrichment table's ReplacingMergeTree grain key read with final=1).
 
   ## Tech stack (pinned, mirrors ADAS)
-  - Java 25 (Gradle toolchain), Spring Boot 4.0.6 (Web MVC), Gradle wrapper 9.6.0, `-Werror`.
+  - Java 25 (Gradle toolchain), Spring Boot 4.0.10 (Web MVC), Gradle wrapper 9.6.0, `-Werror`.
   - Jackson 3 (tools.jackson) configured in JsonMapperConfiguration (case-insensitive enum reads).
   - Log4j2 (Boot's Logback starter excluded). Actuator + Micrometer Prometheus + OpenTelemetry.
   - springdoc-openapi. MapStruct (componentModel="spring") + Lombok. Checkstyle (Google, 180-char).
