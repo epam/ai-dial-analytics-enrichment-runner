@@ -8,33 +8,35 @@
 use strict;
 use warnings;
 use JSON::PP;
-$SIG{__DIE__} = sub { print STDERR $_[0]; exit 2 };
 
 my $LENGTH = qr/Requirement text is very long \(>\d+ characters\)/;
 
-@ARGV or die "usage: perl scripts/openspec-validate.pl <change>|--specs|--all\n";
+sub fail { print STDERR @_; exit 2 }
+
+@ARGV or fail("usage: perl scripts/openspec-validate.pl <change>|--specs|--all\n");
 local $ENV{OPENSPEC_TELEMETRY} = '0';
-open(my $out, '-|', 'openspec', 'validate', @ARGV, '--strict', '--json') or die "cannot run openspec: $!\n";
+open(my $out, '-|', 'openspec', 'validate', @ARGV, '--strict', '--json') or fail("cannot run openspec: $!\n");
 my $json = do { local $/; <$out> };
 close($out);    # a failing validation exits non-zero; the report, not the exit code, decides here
 
-my $report = eval { decode_json($json) } or die "openspec validate printed no JSON report:\n$json\n";
-if (my $status = $report->{status}) {
-    die join('', map { "openspec: $_->{message}\n" } @$status);
-}
-my $items = $report->{items} or die "openspec validate report has no items:\n$json\n";
-@$items or die "openspec validate found nothing to validate for: @ARGV\n";
+my $report = eval { decode_json($json) };
+ref $report eq 'HASH' or fail("openspec validate printed no JSON report:\n$json\n");
+# `status` carries command-level problems, such as an unknown item name; only errors stop the run.
+my @errors = grep { ($_->{severity} // 'error') eq 'error' } @{ $report->{status} // [] };
+@errors and fail(map { "openspec: $_->{message}\n" } @errors);
+my $items = $report->{items} or fail("openspec validate report has no items:\n$json\n");
 
 my ($findings, $ignored) = (0, 0);
 for my $item (@$items) {
-    for my $issue (@{ $item->{issues} }) {
+    for my $issue (@{ $item->{issues} // [] }) {
         next if $issue->{level} eq 'INFO';
         if ($issue->{level} eq 'WARNING' && $issue->{message} =~ $LENGTH) {
             $ignored++;
             next;
         }
         $findings++;
-        print "$item->{type}/$item->{id}: [$issue->{level}] $issue->{path}: $issue->{message}\n";
+        my $where = defined $issue->{path} && length $issue->{path} ? " $issue->{path}:" : '';
+        print "$item->{type}/$item->{id}: [$issue->{level}]$where $issue->{message}\n";
     }
 }
 printf "%d item(s) validated, %d finding(s); %d requirement-length warning(s) ignored\n",

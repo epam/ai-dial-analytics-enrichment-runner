@@ -201,7 +201,8 @@ operations:
       - Confirm the merged spec matches the shipped behavior before archiving; the spec, not the
         change, is what the next change reads.
       - "A change that ships no behavior change (pure refactor or docs) can declare
-        `skip_specs: true` rather than inventing an empty delta."
+        `skip_specs: true` in its `.openspec.yaml` rather than inventing an empty delta; it must then
+        carry no files under `specs/`."
 
 lifecycle:
   actions:

@@ -59,7 +59,10 @@ reason a liveness probe must never point at the aggregate — see the probe tabl
 This project uses **OpenSpec** (CLI 2.3 or newer). The workflow runs through skills kept in the repo
 (`skillsScope: project`): OpenSpec writes them to `.agents/skills/` and links each one from
 `.claude/skills/`. `openspec update` regenerates them, so customise `openspec/config.yaml`, never the
-skill files.
+skill files. Which skills it writes follows the machine-wide OpenSpec profile: the committed set is the
+`propose`, `explore`, `apply`, `sync` and `archive` workflows, and the default `core` profile adds
+`update` (an `openspec-update-change` skill). Run `openspec config profile` to match the committed set
+before `openspec update`, or commit the added skill on purpose.
 
 - `/openspec-propose "<idea>"` — create a change with proposal, design, specs, and tasks
 - `/openspec-apply-change` — implement the current change's tasks
