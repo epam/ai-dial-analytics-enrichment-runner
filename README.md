@@ -136,14 +136,17 @@ Health probes and the Prometheus endpoint stay public in every mode. See
 
 ## Spec-Driven Development
 
-This project uses [OpenSpec](https://github.com/Fission-AI/OpenSpec). Shipped behavior is specified under
+This project uses [OpenSpec](https://github.com/Fission-AI/OpenSpec) (CLI 2.3 or newer). Shipped behavior is specified under
 `openspec/specs/<capability>/`, and in-progress work lives under `openspec/changes/<change>/`.
 
-| Command                   | Purpose                                                       |
-|---------------------------|---------------------------------------------------------------|
-| `/opsx:propose "<idea>"`  | Create a change with proposal, design, specs and tasks        |
-| `/opsx:apply`             | Implement the tasks of the current change                     |
-| `/opsx:archive`           | Merge delta specs into `openspec/specs/` and archive the change |
+| Command                      | Purpose                                                              |
+|------------------------------|----------------------------------------------------------------------|
+| `/openspec-propose "<idea>"` | Create a change with proposal, design, specs and tasks               |
+| `/openspec-apply-change`     | Implement the tasks of the current change                            |
+| `/openspec-archive-change`   | Merge delta specs into `openspec/specs/` and archive the change      |
+| `/openspec-explore`          | Explore an idea before proposing it                                  |
+| `/openspec-sync-specs`       | Merge a change's delta specs into `openspec/specs/` without archiving |
+| `/openspec`                  | Ask about OpenSpec or a change's state; it routes to the right skill |
 
 Project conventions are in `openspec/config.yaml`, and agent guidance is in [CLAUDE.md](CLAUDE.md).
 

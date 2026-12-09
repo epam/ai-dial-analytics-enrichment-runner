@@ -56,14 +56,27 @@ reason a liveness probe must never point at the aggregate — see the probe tabl
 
 ## Spec-Driven Development (OpenSpec)
 
-This project uses **OpenSpec** (CLI 1.4.1). The workflow runs through `/opsx:*` commands (skills
-under `.claude/skills/`, commands under `.claude/commands/opsx/`):
+This project uses **OpenSpec** (CLI 2.3 or newer). The workflow runs through skills kept in the repo
+(`skillsScope: project`): OpenSpec writes them to `.agents/skills/` and links each one from
+`.claude/skills/`. `openspec update` regenerates them, so customise `openspec/config.yaml`, never the
+skill files. Which skills it writes follows the machine-wide OpenSpec profile: the committed set is the
+`propose`, `explore`, `apply`, `sync` and `archive` workflows, and the default `core` profile adds
+`update` (an `openspec-update-change` skill). Run `openspec config profile` to match the committed set
+before `openspec update`, or commit the added skill on purpose.
 
-- `/opsx:propose "<idea>"` — create a change with proposal, design, specs, and tasks
-- `/opsx:apply` — implement the current change's tasks
-- `/opsx:archive` — finalize: merge delta specs into `openspec/specs/` and archive the change
+- `/openspec-propose "<idea>"` — create a change with proposal, design, specs, and tasks
+- `/openspec-apply-change` — implement the current change's tasks
+- `/openspec-archive-change` — finalize: merge delta specs into `openspec/specs/` and archive the change
+- `/openspec-explore`, `/openspec-sync-specs` — explore ideas / sync delta specs without archiving
+- `/openspec` — ask anything about OpenSpec or a change's state; it routes to the right skill
 
-CLI: `openspec list`, `openspec show <change>`, `openspec validate <change> --strict`.
+The `lifecycle:` block in `openspec/config.yaml` gates archive on strict validation and offers the full
+build when apply finishes.
+
+CLI: `openspec list`, `openspec show <change> --diff`, `openspec status --all`, and
+`perl scripts/openspec-validate.pl <change>` (or `--specs`) for strict validation. The script runs
+`openspec validate --strict` and ignores only the requirement-length warning, which the specs exceed by
+design (see `rules.specs` in `openspec/config.yaml`).
 
 Each change is archived under `openspec/changes/archive/` once its delta specs are merged.
 
