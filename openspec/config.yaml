@@ -1,4 +1,5 @@
 schema: spec-driven
+skillsScope: project
 
 # Project context shown to AI when creating artifacts.
 context: |
@@ -176,3 +177,49 @@ rules:
   tasks:
     - A change is not done until `./gradlew clean build` passes (compile + checkstyle + tests).
     - Update docs/configuration.md in the same change when adding env-driven config.
+  specs:
+    - Keep a new requirement's body to the rule it states; put examples and edge cases in its
+      scenarios. Validation flags bodies over 500 characters, a limit the existing specs exceed by
+      design, so `scripts/openspec-validate.pl` filters that one warning out rather than splitting
+      shipped requirements.
+
+operations:
+  apply:
+    guidance:
+      - A change is done only when `./gradlew clean build` passes (compile + checkstyle + tests).
+        Do not report completion on a partial build.
+      - Update the relevant `openspec/specs/<capability>/` delta spec in the same change whenever
+        behavior, contracts, or invariants change. If no spec update is needed, say so explicitly.
+      - A new failure mode gets an `@ExceptionHandler` in `DefaultExceptionHandler` that returns the
+        `ErrorView` contract with a stable `error` code.
+      - "New env-driven config goes in `application.yml` as a bare `key: ${ENV:default}` line; its
+        description lives only in `docs/configuration.md`."
+      - Never edit an applied Flyway migration, comments included, since Flyway checksums the whole file.
+        Write a new migration to the public-repo hygiene rules from the start.
+  archive:
+    guidance:
+      - Confirm the merged spec matches the shipped behavior before archiving; the spec, not the
+        change, is what the next change reads.
+      - "A change that ships no behavior change (pure refactor or docs) can declare
+        `skip_specs: true` rather than inventing an empty delta."
+
+lifecycle:
+  actions:
+    archive-gate:
+      title: Check the change before archive merges it
+      description: Strict validation, minus the requirement-length warning.
+      instructions: |
+        Run `perl scripts/openspec-validate.pl <change>`. It must exit 0 before any main spec is
+        written; on a failure, stop and report it instead of archiving.
+    apply-done-checks:
+      title: Run the full build
+      description: The check a change needs before it is reported complete.
+      instructions: |
+        Run `./gradlew clean build`. Report the change complete only when the build passes.
+  triggers:
+    - on: change.archive.before
+      action: archive-gate
+      mode: auto
+    - on: change.apply.completed
+      action: apply-done-checks
+      mode: suggest
