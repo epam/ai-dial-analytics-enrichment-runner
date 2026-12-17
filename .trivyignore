@@ -1,0 +1,4 @@
+# busybox, busybox-binsh and ssl_client 1.37.0-r32: the fixed 1.37.0-r33/r34 builds are not yet published
+# for aarch64 Alpine, so the linux/arm64 image cannot pick them up. Remove once the arm64 image scan is clean.
+CVE-2026-38754 exp:2026-12-22
+CVE-2026-38753 exp:2026-12-22
