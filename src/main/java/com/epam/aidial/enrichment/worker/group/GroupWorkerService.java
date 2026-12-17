@@ -103,7 +103,7 @@ public class GroupWorkerService {
             // through ADAS and then makes one model call over them, so a group pipeline left ungated would
             // keep paying for the largest calls the runner makes for the whole length of a skew.
             adasWorkGate.requireCompatible("group " + payload.getGroupKey());
-            log.info("Processing group {} for pipeline {} at version {}",
+            log.debug("Processing group {} for pipeline {} at version {}",
                     payload.getGroupKey(), payload.getPipelineName(), payload.getGroupVersion());
             doProcess(itemId, payload);
         }
