@@ -44,11 +44,13 @@ dependencies {
     // Override the Boot-BOM-managed Jackson lines (2.21.8 and 3.1.8). Before 2.21.10 / 3.1.10, jackson-core
     // and jackson-databind allow CPU exhaustion through inefficient algorithmic complexity (CVE-2026-142546,
     // CVE-2026-142547) and unsafe deserialization of untrusted data (CVE-2026-142548, CVE-2026-150521). The
-    // BOMs keep core, databind, annotations and the modules on one release.
+    // BOMs keep core, databind, annotations and the modules on one release. Gradle picks the highest version a
+    // platform asks for, so once a Boot release manages these lines or newer, drop the pins.
     implementation platform('com.fasterxml.jackson:jackson-bom:2.21.10')
     implementation platform('tools.jackson:jackson-bom:3.1.10')
     // JAXB arrives through Hibernate (jaxb-runtime); Boot 4.0.10 manages 4.0.9, which allows XML external entity
-    // injection (CVE-2026-92877). The BOM moves jaxb-core, jaxb-runtime and txw2 together.
+    // injection (CVE-2026-92877). The BOM moves jaxb-core, jaxb-runtime and txw2 together, and with them the
+    // matching jakarta.xml.bind-api and istack-commons-runtime patch releases.
     implementation platform('org.glassfish.jaxb:jaxb-bom:4.0.10')
 
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
@@ -129,7 +131,7 @@ dependencies {
     implementation 'com.github.kagkarlsson:db-scheduler:15.6.0'
     // db-scheduler's JacksonSerializer serializes task data with Jackson 2 (com.fasterxml). Boot 4's
     // primary mapper is Jackson 3 (tools.jackson), so Jackson 2 databind is added explicitly for the
-    // serializer. BOM-managed (Boot's Jackson 2 BOM).
+    // serializer. Version from the Jackson 2 BOM platform above.
     implementation 'com.fasterxml.jackson.core:jackson-databind'
 
     // JSONata evaluation for input/output field mapping. Pinned to the SAME version ADAS uses so a
@@ -164,9 +166,11 @@ dependencies {
     // shades its own Jetty/servlet stack, avoiding conflicts with Boot's embedded Tomcat. Pinned.
     testImplementation 'org.wiremock:wiremock-standalone:3.13.1'
 
-    // Security test support. Auth slice tests mint locally-signed (HMAC) JWTs with Nimbus JOSE+JWT, which
-    // the resource-server starter already brings, so they need no live JWKS endpoint and no extra JWT library.
+    // Security test support. Auth slice tests mint locally-signed (HMAC) JWTs with Nimbus JOSE+JWT, so they
+    // need no live JWKS endpoint. The resource-server starter already brings Nimbus; it is declared here because
+    // test code compiles against it directly. BOM-managed, so it stays on the version the decoder runs on.
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+    testImplementation 'com.nimbusds:nimbus-jose-jwt'
 
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
