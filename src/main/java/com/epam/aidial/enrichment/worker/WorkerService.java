@@ -87,7 +87,7 @@ public class WorkerService {
             // Before the log line, and before anything is derived: an item that became due during a skew
             // makes no DIAL call at all, and is held by ChunkFailureHandler rather than failed.
             adasWorkGate.requireCompatible("chunk " + chunkId);
-            log.info("Processing chunk {} for pipeline {} ({} rows)",
+            log.debug("Processing chunk {} for pipeline {} ({} rows)",
                     chunkId, payload.getPipelineName(), payload.getRows().size());
             doProcess(chunkId, payload);
         }
