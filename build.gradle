@@ -41,6 +41,15 @@ dependencies {
     // propagation, patched in 1.62.0; quadratic CPU in W3C tracestate parsing (CVE-2026-118259),
     // patched in 1.67.0.
     implementation platform('io.opentelemetry:opentelemetry-bom:1.67.0')
+    // Override the Boot-BOM-managed Jackson lines (2.21.8 and 3.1.8). Before 2.21.10 / 3.1.10, jackson-core
+    // and jackson-databind allow CPU exhaustion through inefficient algorithmic complexity (CVE-2026-142546,
+    // CVE-2026-142547) and unsafe deserialization of untrusted data (CVE-2026-142548, CVE-2026-150521). The
+    // BOMs keep core, databind, annotations and the modules on one release.
+    implementation platform('com.fasterxml.jackson:jackson-bom:2.21.10')
+    implementation platform('tools.jackson:jackson-bom:3.1.10')
+    // JAXB arrives through Hibernate (jaxb-runtime); Boot 4.0.10 manages 4.0.9, which allows XML external entity
+    // injection (CVE-2026-92877). The BOM moves jaxb-core, jaxb-runtime and txw2 together.
+    implementation platform('org.glassfish.jaxb:jaxb-bom:4.0.10')
 
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
@@ -155,17 +164,15 @@ dependencies {
     // shades its own Jetty/servlet stack, avoiding conflicts with Boot's embedded Tomcat. Pinned.
     testImplementation 'org.wiremock:wiremock-standalone:3.13.1'
 
-    // Security test support, plus jjwt for minting locally-signed (HMAC) JWTs in auth slice tests so
-    // they need no live JWKS endpoint. Aligned with ADAS.
+    // Security test support. Auth slice tests mint locally-signed (HMAC) JWTs with Nimbus JOSE+JWT, which
+    // the resource-server starter already brings, so they need no live JWKS endpoint and no extra JWT library.
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
-    testImplementation 'io.jsonwebtoken:jjwt-api:0.13.0'
-    testRuntimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'
-    testRuntimeOnly 'io.jsonwebtoken:jjwt-jackson:0.13.0'
 
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
     constraints {
-        // Tomcat and Jackson need no constraint here: the Boot 4.0.10 BOM already manages patched lines.
+        // Tomcat needs no constraint here: the Boot 4.0.10 BOM already manages a patched line. Jackson and JAXB
+        // are overridden by the BOM platforms above.
         // Boot 4.0.10 manages 42.7.14; 42.7.15 fixes the SQL injection, fail-open and NUL-byte handling issues.
         implementation('org.postgresql:postgresql:42.7.15') {
             because('CVE-2026-42198, CVE-2026-54291, CVE-2026-107314, CVE-2026-107315, CVE-2026-134841..CVE-2026-134848')
