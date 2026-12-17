@@ -1,9 +1,15 @@
 package com.epam.aidial.enrichment.web.security;
 
-import io.jsonwebtoken.Jwts;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -11,6 +17,7 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * Mints locally-signed (HMAC HS256) JWTs for security slice tests, so they need no live JWKS endpoint.
  * The same shared secret backs {@link TestSecurityConfig}'s decoder, so tokens minted here verify.
+ * Signs with Nimbus JOSE+JWT, the library Spring Security's resource server already uses to decode them.
  */
 public final class JwtTestTokens {
 
@@ -32,30 +39,32 @@ public final class JwtTestTokens {
 
     /** A valid token for the configured issuer and audience, carrying the given provider roles. */
     public static String tokenWithRoles(String... roles) {
-        return token(ISSUER, AUDIENCE, Map.of("oid", "test-principal", "roles", java.util.List.of(roles)));
+        return token(ISSUER, AUDIENCE, Map.of("oid", "test-principal", "roles", List.of(roles)));
     }
 
     public static String token(String issuer, String audience, Map<String, Object> claims) {
         long now = System.currentTimeMillis();
-        return Jwts.builder()
-                .issuer(issuer)
-                .audience().add(audience).and()
-                .claims().add(claims).and()
-                .issuedAt(new Date(now))
-                .expiration(new Date(now + 900_000))
-                .signWith(hmacSecretKey(), Jwts.SIG.HS256)
-                .compact();
+        return sign(issuer, audience, claims, now, now + 900_000);
     }
 
     public static String expiredToken(String issuer, String audience, Map<String, Object> claims) {
         long past = System.currentTimeMillis() - 3_600_000;
-        return Jwts.builder()
+        return sign(issuer, audience, claims, past, past + 60_000);
+    }
+
+    private static String sign(String issuer, String audience, Map<String, Object> claims, long issuedAt, long expiresAt) {
+        JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
                 .issuer(issuer)
-                .audience().add(audience).and()
-                .claims().add(claims).and()
-                .issuedAt(new Date(past))
-                .expiration(new Date(past + 60_000))
-                .signWith(hmacSecretKey(), Jwts.SIG.HS256)
-                .compact();
+                .audience(List.of(audience))
+                .issueTime(new Date(issuedAt))
+                .expirationTime(new Date(expiresAt));
+        claims.forEach(builder::claim);
+        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), builder.build());
+        try {
+            jwt.sign(new MACSigner(hmacSecretKey()));
+        } catch (JOSEException e) {
+            throw new IllegalStateException("Cannot sign test JWT", e);
+        }
+        return jwt.serialize();
     }
 }
