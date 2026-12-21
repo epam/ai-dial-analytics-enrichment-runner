@@ -28,8 +28,7 @@ class DockerEntrypointTest {
     private static final long GIB = 1024 * MIB;
     /** What cgroup v1 reports for a cgroup with no memory limit. */
     private static final String V1_NO_LIMIT = "9223372036854771712";
-    private static final String NO_LIMIT_LINE = "docker-entrypoint: no container memory limit found; the JVM sizes the heap at its own default";
-    private static final String OPERATOR_LINE = "docker-entrypoint: maximum heap set by the JVM options";
+    private static final String OPERATOR_LINE = "docker-entrypoint: heap size set by the JVM options; no default added";
 
     @TempDir
     private Path tmp;
@@ -43,9 +42,15 @@ class DockerEntrypointTest {
                 .containsExactly("docker-entrypoint: maximum heap 576 MiB (container memory limit 1024 MiB less a 448 MiB reserve)");
     }
 
+    /** The fixed part covers what follows the classes and threads; the sixteenth covers the collector's own structures. */
     @Test
-    void reserveIsTheSameWhateverTheLimit() throws Exception {
-        assertThat(launch(cgroupV2(String.valueOf(4 * GIB)), Map.of()).javaArgs()).containsExactly("-Xmx3648m", EXIT_ON_OOM, "-jar", "app.jar");
+    void reserveGrowsBySixteenthOfTheLimit() throws Exception {
+        Launch launch = launch(cgroupV2(String.valueOf(4 * GIB)), Map.of());
+
+        assertThat(launch.javaArgs()).containsExactly("-Xmx3456m", EXIT_ON_OOM, "-jar", "app.jar");
+        assertThat(launch.stderr())
+                .containsExactly("docker-entrypoint: maximum heap 3456 MiB (container memory limit 4096 MiB less a 640 MiB reserve)");
+        assertThat(launch(cgroupV2(String.valueOf(8 * GIB)), Map.of()).javaArgs()).containsExactly("-Xmx7296m", EXIT_ON_OOM, "-jar", "app.jar");
     }
 
     @Test
@@ -54,14 +59,14 @@ class DockerEntrypointTest {
 
         assertThat(launch.javaArgs()).containsExactly("-Xmx128m", EXIT_ON_OOM, "-jar", "app.jar");
         assertThat(launch.stderr()).containsExactly(
-                "docker-entrypoint: maximum heap 128 MiB (a quarter of the container memory limit of 512 MiB, too small to keep a 448 MiB reserve)");
+                "docker-entrypoint: maximum heap 128 MiB (a quarter of the container memory limit of 512 MiB, too small to keep a 416 MiB reserve)");
     }
 
     @Test
     void cgroupV1IsReadWhenV2IsAbsent() throws Exception {
         Path root = cgroup("memory/memory.limit_in_bytes", String.valueOf(2 * GIB));
 
-        assertThat(launch(root, Map.of()).javaArgs()).containsExactly("-Xmx1600m", EXIT_ON_OOM, "-jar", "app.jar");
+        assertThat(launch(root, Map.of()).javaArgs()).containsExactly("-Xmx1536m", EXIT_ON_OOM, "-jar", "app.jar");
     }
 
     @Test
@@ -70,7 +75,8 @@ class DockerEntrypointTest {
             Launch launch = launch(root, Map.of());
 
             assertThat(launch.javaArgs()).as(root.toString()).containsExactly(EXIT_ON_OOM, "-jar", "app.jar");
-            assertThat(launch.stderr()).as(root.toString()).containsExactly(NO_LIMIT_LINE);
+            assertThat(launch.stderr()).as(root.toString())
+                    .containsExactly("docker-entrypoint: no container memory limit under " + root + "; the JVM sizes the heap at its own default");
         }
     }
 
@@ -84,6 +90,17 @@ class DockerEntrypointTest {
         assertThat(launch(root, Map.of("JAVA_TOOL_OPTIONS", "-XX:MaxRAMPercentage=50")).javaArgs()).containsExactly(EXIT_ON_OOM, "-jar", "app.jar");
         assertThat(launch(root, Map.of("JDK_JAVA_OPTIONS", "-XX:MaxRAM=2g")).javaArgs()).containsExactly(EXIT_ON_OOM, "-jar", "app.jar");
         assertThat(launch(root, Map.of("JAVA_OPTS", "-XX:MaxHeapSize=1g")).javaArgs()).containsExactly(EXIT_ON_OOM, "-XX:MaxHeapSize=1g", "-jar", "app.jar");
+    }
+
+    /** The JVM refuses an initial heap above an explicit maximum, but raises its own default maximum to meet it. */
+    @Test
+    void operatorsInitialHeapLeavesTheMaximumToTheJvm() throws Exception {
+        Path root = cgroupV2(String.valueOf(GIB));
+
+        Launch launch = launch(root, Map.of("JAVA_OPTS", "-Xms768m"));
+        assertThat(launch.javaArgs()).containsExactly(EXIT_ON_OOM, "-Xms768m", "-jar", "app.jar");
+        assertThat(launch.stderr()).containsExactly(OPERATOR_LINE);
+        assertThat(launch(root, Map.of("JAVA_TOOL_OPTIONS", "-XX:InitialHeapSize=768m")).javaArgs()).containsExactly(EXIT_ON_OOM, "-jar", "app.jar");
     }
 
     @Test

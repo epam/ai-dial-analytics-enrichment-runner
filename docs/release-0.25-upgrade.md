@@ -8,8 +8,8 @@ response bodies of tens of KiB to MiB per row. The ADAS contract does not change
 0.24 runner works with, and either can be upgraded first.
 
 - **The heap is sized from the container** (§2). Deployments that set no JVM heap option get the container's memory
-  limit less 448 MiB instead of a quarter of it, and the process exits on its first `OutOfMemoryError`. The container
-  needs a memory limit of at least 1 GiB.
+  limit less a reserve for the JVM's other memory, 576 MiB of 1 GiB, instead of a quarter of it, and the process exits
+  on its first `OutOfMemoryError`. The container needs a memory limit of at least 1 GiB.
 - **A scan page and a work item are bounded by bytes as well as rows** (§3), so a page of heavy rows is read in
   smaller pages rather than exhausting the heap. A single row too large to hold stalls its pipeline's scan instead of
   ending the process.
@@ -48,17 +48,18 @@ untouched. **Rollback** to 0.24 needs nothing beyond redeploying it.
 `docker-entrypoint.sh` adds two JVM options, each only when none of `JAVA_OPTS`, `JAVA_TOOL_OPTIONS` and
 `JDK_JAVA_OPTIONS` sets it already (see [`configuration.md`](configuration.md#container-environment)):
 
-| Option                        | Left out when the options already set                                           |
-|-------------------------------|---------------------------------------------------------------------------------|
-| `-Xmx<limit − 448 MiB>`       | `-Xmx`, `MaxHeapSize`, `MaxRAMPercentage` or `MaxRAM`                           |
-| `-XX:+ExitOnOutOfMemoryError` | `ExitOnOutOfMemoryError`, `CrashOnOutOfMemoryError` or `-XX:OnOutOfMemoryError` |
+| Option                        | Left out when the options already set                                            |
+|-------------------------------|----------------------------------------------------------------------------------|
+| `-Xmx<limit − reserve>`       | `-Xmx`, `MaxHeapSize`, `MaxRAMPercentage`, `MaxRAM`, `-Xms` or `InitialHeapSize` |
+| `-XX:+ExitOnOutOfMemoryError` | `ExitOnOutOfMemoryError`, `CrashOnOutOfMemoryError` or `-XX:OnOutOfMemoryError`  |
 
-**The heap is the memory limit less a fixed reserve.** The entrypoint reads the container's limit from its cgroup and
-keeps 448 MiB of it for the JVM's memory outside the heap: metaspace, code cache, thread stacks, and the collector's
-and compiler's native memory. That memory is a few hundred MiB whatever the limit, so a share of the container would
-leave too little of it in a small container and waste it in a large one. A 1 GiB container gets a 576 MiB heap, and
-every MiB added to the limit goes to the heap. The heap is never less than a quarter of the limit, the JVM's own
-default. With a limit under about 600 MiB the reserve does not fit, and that quarter is what the heap gets.
+**The heap is the memory limit less a reserve.** The entrypoint reads the container's limit from its cgroup and keeps
+384 MiB plus a sixteenth of it for the JVM's memory outside the heap. Most of that memory (metaspace, code cache,
+thread stacks, the compiler's native memory) is a few hundred MiB whatever the limit; only the collector's own
+structures grow with the heap, by a few percent of it. A share of the container alone would leave too little room in
+a small container and waste it in a large one. A 1 GiB container keeps a 448 MiB reserve and gets a 576 MiB heap; a
+4 GiB one keeps 640 MiB and gets 3456 MiB. The heap is never less than a quarter of the limit, the JVM's own default.
+With a limit under about 560 MiB the reserve does not fit, and that quarter is what the heap gets.
 
 **Read what the image chose** in the line the container writes to standard error at startup, for example
 `docker-entrypoint: maximum heap 576 MiB (container memory limit 1024 MiB less a 448 MiB reserve)`. A container
@@ -66,7 +67,8 @@ killed at its limit (`OOMKilled`) rather than ending on an `OutOfMemoryError` ne
 `-Xmx` that leaves more room outside the heap.
 
 **To keep an existing setting**, do nothing: an `-Xmx` or `MaxRAMPercentage` already in any of the three variables
-wins, and `JAVA_OPTS` is placed after the defaults on the launch line in any case. **To keep the JVM's own default**
+wins, and `JAVA_OPTS` is placed after the defaults on the launch line in any case. An `-Xms` alone also leaves the
+maximum to the JVM, which refuses an initial heap above an explicit maximum but raises its own default to meet it. **To keep the JVM's own default**
 of a quarter of the container, set `JAVA_OPTS=-XX:MaxRAMPercentage=25.0`.
 
 **The container needs a memory limit.** With none, the image sets no heap and the JVM sizes it at a quarter of the

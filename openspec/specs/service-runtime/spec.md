@@ -315,14 +315,17 @@ future line in the enrichment path and the cost of breaking one is source conten
 
 ### Requirement: The heap is sized from the container, and exhausting it ends the process
 
-The container image SHALL launch the JVM with a maximum heap of the container's memory limit less a fixed reserve of
-448 MiB for the memory the JVM uses outside the heap, and never less than a quarter of the limit. It SHALL make the
-JVM exit on its first `OutOfMemoryError`. Each default SHALL apply only when `JAVA_OPTS`, `JAVA_TOOL_OPTIONS` and
-`JDK_JAVA_OPTIONS` leave that setting unset. When the container has no memory limit, or none can be read, the image
-SHALL add no heap setting, so the JVM's own default of a quarter of the memory it detects applies. A deployment SHALL
-give the container a limit. At startup the image SHALL write one line to standard error naming the heap it set and
-the limit it came from, or why it set none. The reserve is fixed rather than a share of the container because the
-memory outside the heap follows the classes loaded and the threads running, not the container's size.
+The container image SHALL launch the JVM with a maximum heap of the container's memory limit less a reserve of
+384 MiB plus a sixteenth of the limit, for the memory the JVM uses outside the heap, and never less than a quarter of
+the limit. It SHALL make the JVM exit on its first `OutOfMemoryError`. Each default SHALL apply only when `JAVA_OPTS`,
+`JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` leave that setting unset; an initial heap (`-Xms` or `InitialHeapSize`)
+also leaves the maximum to the JVM, which refuses an initial heap above an explicit maximum. When the container has no
+memory limit, or none can be read, the image SHALL add no heap setting, so the JVM's own default of a quarter of the
+memory it detects applies. A deployment SHALL give the container a limit. At startup the image SHALL write one line to
+standard error naming the heap it set and the limit it came from, or why it set none. The reserve is mostly fixed
+rather than a share of the container because most of the memory outside the heap follows the classes loaded and the
+threads running, not the container's size; the sixteenth covers the collector's own structures, which grow with the
+heap.
 
 #### Scenario: The image defaults the heap to most of the container
 
@@ -331,11 +334,11 @@ memory outside the heap follows the classes loaded and the threads running, not 
 - **THEN** its maximum heap is 576 MiB rather than the JVM's default of 256 MiB, and the other 448 MiB of the limit
   stays free for memory outside the heap
 
-#### Scenario: The reserve is fixed whatever the limit
+#### Scenario: The reserve grows slowly with the limit
 
 - **GIVEN** the image run in a container limited to 4 GiB with no JVM options set
 - **WHEN** the runner starts
-- **THEN** its maximum heap is 3648 MiB, the limit less the same 448 MiB
+- **THEN** its maximum heap is 3456 MiB, the limit less a 640 MiB reserve: 384 MiB plus a sixteenth of the limit
 
 #### Scenario: A small container keeps the JVM's default share
 
@@ -348,7 +351,7 @@ memory outside the heap follows the classes loaded and the threads running, not 
 - **GIVEN** the image run in a container with no memory limit, and no JVM options set
 - **WHEN** the runner starts
 - **THEN** the image adds no heap setting, the JVM sizes its heap at its own default, and the startup line says no
-  limit was found
+  limit was found and where it looked
 
 #### Scenario: The startup line names the choice
 
@@ -359,8 +362,8 @@ memory outside the heap follows the classes loaded and the threads running, not 
 
 #### Scenario: An operator's heap setting wins
 
-- **GIVEN** `JAVA_OPTS` setting `-Xmx512m`, or any of the three variables setting `MaxRAMPercentage`, `MaxRAM` or
-  `MaxHeapSize`
+- **GIVEN** `JAVA_OPTS` setting `-Xmx512m`, or any of the three variables setting `MaxRAMPercentage`, `MaxRAM`,
+  `MaxHeapSize`, `-Xms` or `InitialHeapSize`
 - **WHEN** the runner starts
 - **THEN** the image adds no heap setting of its own, and the operator's setting is in force
 

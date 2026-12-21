@@ -41,12 +41,12 @@ Read by `docker-entrypoint.sh` and the base image's certificate hook, not by Spr
 container a memory limit of at least 1 GiB**, with the request equal to it. With no limit the entrypoint adds no heap
 option, and the JVM's own default of a quarter of the memory it detects applies.
 
-| Option                        | Effect                                                                                                                                     | Left out when the options set                                                   |
-|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
-| `-Xmx<limit − 448 MiB>`       | Maximum heap is the container's memory limit less 448 MiB kept for the JVM's memory outside the heap, and at least a quarter of the limit. | `-Xmx`, `MaxHeapSize`, `MaxRAMPercentage` or `MaxRAM`                           |
-| `-XX:+ExitOnOutOfMemoryError` | The first `OutOfMemoryError` ends the process, and the orchestrator restarts it.                                                           | `ExitOnOutOfMemoryError`, `CrashOnOutOfMemoryError` or `-XX:OnOutOfMemoryError` |
+| Option                        | Effect                                                                                                                                                                                                    | Left out when the options set                                                    |
+|-------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
+| `-Xmx<limit − reserve>`       | Maximum heap is the container's memory limit less a reserve of 384 MiB plus a sixteenth of the limit, kept for the JVM's memory outside the heap (576 MiB of 1 GiB), and at least a quarter of the limit. | `-Xmx`, `MaxHeapSize`, `MaxRAMPercentage`, `MaxRAM`, `-Xms` or `InitialHeapSize` |
+| `-XX:+ExitOnOutOfMemoryError` | The first `OutOfMemoryError` ends the process, and the orchestrator restarts it.                                                                                                                          | `ExitOnOutOfMemoryError`, `CrashOnOutOfMemoryError` or `-XX:OnOutOfMemoryError`  |
 
-A container killed at its limit (`OOMKilled`) needs a larger limit, all of which goes to the heap, or an explicit
+A container killed at its limit (`OOMKilled`) needs a larger limit, most of which goes to the heap, or an explicit
 `-Xmx` in `JAVA_OPTS` that leaves more room outside the heap.
 
 The image's `HEALTHCHECK` follows `HTTP_PORT` and targets `/actuator/health/liveness`, so overriding
