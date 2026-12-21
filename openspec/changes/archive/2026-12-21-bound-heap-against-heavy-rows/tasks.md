@@ -68,13 +68,14 @@
 
 ## 7. Documentation and integration
 
-- [x] 7.1 Document `SCAN_MAX_PAGE_BYTES`, `SCAN_MAX_ROW_BYTES` and `SCAN_MAX_CHUNK_BYTES` in the Scan table of
-  `docs/configuration.md`, with the halving, the in-memory learned limit, the row ceiling's stall and the new
-  metrics below it. Document the heap defaults and the memory-limit requirement under "Container environment", and
-  `runner.executions.dead` under the job scheduler.
+- [x] 7.1 Document `SCAN_MAX_PAGE_BYTES`, `SCAN_MAX_ROW_BYTES` and `SCAN_MAX_CHUNK_BYTES` as rows of the Scan table
+  in `docs/configuration.md`, each stating its behavior in the row. Document the heap defaults as a table and the
+  memory-limit requirement under "Container environment", and `runner.executions.dead` in the job scheduler's
+  heartbeat row.
 - [x] 7.2 Create `docs/release-0.25-upgrade.md` in the layout of `docs/release-0.24-upgrade.md`, covering the heap
-  default and memory-limit requirement, the three byte settings, the new metrics and `422 trial_input_too_large`.
-  Verify that every key and metric it names exists in `docs/configuration.md`.
+  default and memory-limit requirement, the three byte settings and their behavior, the new metrics and how to read
+  them, and `422 trial_input_too_large`. Verify that every configuration key it names exists in
+  `docs/configuration.md`.
 - [x] 7.3 Run the public-repo hygiene sweep from `CLAUDE.md` over the change's files, and verify that it finds
   nothing.
 - [x] 7.4 Run `perl scripts/openspec-validate.pl bound-heap-against-heavy-rows` and verify that it exits 0.

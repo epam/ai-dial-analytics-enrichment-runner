@@ -61,8 +61,9 @@ of a quarter of the container, set `JAVA_OPTS=-XX:MaxRAMPercentage=25.0`.
 the node's. A runner without a limit would size its heap at three quarters of the node, where 0.24 sized it at a
 quarter.
 
-`-XX:+HeapDumpOnOutOfMemoryError` alone is not an exit policy and keeps the exit default: the dump is written before
-the process exits.
+**The first `OutOfMemoryError` ends the process**, and the orchestrator restarts it. Under 0.24 the JVM kept running
+after one, without whichever threads had died mid-task. `-XX:+HeapDumpOnOutOfMemoryError` alone is not an exit
+policy and keeps the exit default: the dump is written before the process exits.
 
 ## 3. Byte budgets for scan pages and work items
 
@@ -72,14 +73,17 @@ Three settings bound the memory one page and one work item hold, whatever `advan
 - **`SCAN_MAX_PAGE_BYTES`** (default `16MB`). Scan pages are now parsed as they stream in, and a page whose body
   passes this budget is abandoned before it is held. The same cursor is read again with half the row limit, live and
   backfill alike, until the page fits. The smaller limit is remembered per pipeline until its declaration changes,
-  and doubles again after a full page that used at most a quarter of the budget.
+  and doubles again after a full page that used at most a quarter of the budget. It is held in memory: a restarted
+  runner starts again from the declared limit and halves only where a page still passes the budget.
 - **`SCAN_MAX_ROW_BYTES`** (default `64MB`, at least `SCAN_MAX_PAGE_BYTES`). A page of one row, where the halving
   ends, is read up to this ceiling. A single row past it is not read: the scan fire or backfill batch fails with a
   message naming the setting, and the pipeline's cursor stays at that row until its inputs are narrowed or the
   ceiling is raised. Every other pipeline keeps running. A dry run reads its sample under the same ceiling and answers
   **`422 trial_input_too_large`** past it.
 - **`SCAN_MAX_CHUNK_BYTES`** (default `4MB`). A work item closes before the row whose inputs would take it past this,
-  so it may hold fewer rows than `rows_per_call`, and always holds at least one.
+  so it may hold fewer rows than `rows_per_call`, and always holds at least one. This bounds both the `task_data` a
+  queued item stores and what a worker holds while it runs one. Group work items are unaffected: their member rows
+  stay bounded by ADAS's own row and response-byte caps on `group-rows`.
 
 A pipeline of ordinary rows never reaches these budgets, and pages and chunks exactly as before. A pipeline that binds
 heavy inputs makes more, smaller scan requests and model-call work items; its throughput per page drops, and its
@@ -113,6 +117,9 @@ The image's launch line gains the heap defaults in §2. Nothing is removed. Desc
 | `runner.executions.dead`     | counter | `task`             | Executions found dead, their process killed while they ran.    |
 | `runner.scan.pages.oversize` | counter | `pipeline`, `lane` | Scan reads abandoned for passing `SCAN_MAX_PAGE_BYTES` (§3).   |
 | `runner.scan.page.limit`     | gauge   | `pipeline`         | The row limit the pipeline's next scan page asks for (§3).     |
+
+A `runner.executions.dead` count (`runner_executions_dead_total`) that keeps rising across restarts is a runner in a
+crash loop. Its `execution dead` WARN lines name the task instances caught in it.
 
 ### API
 

@@ -103,7 +103,7 @@ class OpsSignalsIntegrationTest {
                 .contains("runner_cursor_stalls");
     }
 
-    /** The memory-guard series, under the names docs/configuration.md lists, rising one per dead execution. */
+    /** The memory-guard series, under the names docs/release-0.25-upgrade.md lists, rising one per dead execution. */
     @Test
     void memoryGuardSignalsAreScrapedUnderTheirDocumentedNames() throws Exception {
         String before = scrape();
