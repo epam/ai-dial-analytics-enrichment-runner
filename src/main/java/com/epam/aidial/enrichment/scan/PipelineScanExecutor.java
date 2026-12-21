@@ -1,7 +1,7 @@
 package com.epam.aidial.enrichment.scan;
 
-import com.epam.aidial.enrichment.adas.AdasScanClient;
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
+import com.epam.aidial.enrichment.adas.dto.ScanRequest;
 import com.epam.aidial.enrichment.adas.dto.ScanResponse;
 import com.epam.aidial.enrichment.configuration.ScanProperties;
 import com.epam.aidial.enrichment.dlq.DlqCircuitBreaker;
@@ -37,6 +37,9 @@ import java.util.Objects;
  *   <li>otherwise drains pages up to the per-fire budget: scan a page (HTTP, side-effect free), turn it
  *       into work, and commit that work + DLQ items + cursor advance in one transaction.</li>
  * </ol>
+ * A page is read through {@link ScanPageReader}, which bounds it by {@code scan.max-page-bytes} as well as by rows:
+ * a page too large to hold is abandoned and read again with fewer rows, and only the page that fits is counted
+ * against the fire's budget.
  * What a page becomes depends on the pipeline's trigger kind: a row-grain pipeline's page becomes chunk work
  * items, a group pipeline's page becomes per-group dirty marks (the readiness sweep enqueues from those,
  * later and on its own schedule). Everything else about the drain is shared.
@@ -52,7 +55,7 @@ import java.util.Objects;
 public class PipelineScanExecutor {
 
     private final PipelineCache pipelineCache;
-    private final AdasScanClient scanClient;
+    private final ScanPageReader scanPageReader;
     private final ChunkBuilder chunkBuilder;
     private final ScanPageCommitter committer;
     private final GroupMarkBuilder groupMarkBuilder;
@@ -117,7 +120,6 @@ public class PipelineScanExecutor {
 
     /** Drains up to the page budget and answers whether the last page read reported more rows. */
     private boolean drain(PipelineDto pipeline, String pipelineName) {
-        int scanLimit = properties.resolveScanLimit(pipeline.rowsPerScan());
         int chunkSize = properties.resolveChunk(pipeline.rowsPerCall());
 
         String cursor = cursorRepository.findById(pipelineName)
@@ -132,7 +134,8 @@ public class PipelineScanExecutor {
         boolean hasMore = true;
         while (pages < properties.maxPagesPerFire()) {
             String cursorBefore = cursor;
-            ScanResponse page = scanClient.scan(pipelineName, cursorBefore, scanLimit);
+            ScanResponse page = scanPageReader.read(pipeline, RunnerMetrics.ScanLane.LIVE,
+                    limit -> new ScanRequest(cursorBefore, limit));
             processPage(pipeline, chunkSize, cursorBefore, page, summary);
             pages++;
             hasMore = page.hasMore();

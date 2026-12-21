@@ -5,13 +5,16 @@ import com.epam.aidial.enrichment.adas.InboundCredential;
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
 import com.epam.aidial.enrichment.adas.dto.TrialInputRequest;
 import com.epam.aidial.enrichment.adas.dto.TrialInputResponse;
+import com.epam.aidial.enrichment.configuration.ScanProperties;
 import com.epam.aidial.enrichment.dlq.DlqStage;
 import com.epam.aidial.enrichment.exception.AdasContractMismatchException;
 import com.epam.aidial.enrichment.exception.DialRateLimitedException;
 import com.epam.aidial.enrichment.exception.DryRunAdasRefusalException;
 import com.epam.aidial.enrichment.exception.DryRunAdasUnavailableException;
 import com.epam.aidial.enrichment.exception.DryRunInProgressException;
+import com.epam.aidial.enrichment.exception.DryRunInputTooLargeException;
 import com.epam.aidial.enrichment.exception.ErrorMessages;
+import com.epam.aidial.enrichment.exception.PageTooLargeException;
 import com.epam.aidial.enrichment.exception.PipelineNotRunnableException;
 import com.epam.aidial.enrichment.exception.SpendBudgetExhaustedException;
 import com.epam.aidial.enrichment.scan.InputMapper;
@@ -73,6 +76,7 @@ public class DryRunService {
     private final TransformInvoker transformInvoker;
     private final SpendPauseGate spendPauseGate;
     private final JsonMapper jsonMapper;
+    private final ScanProperties scanProperties;
 
     /** The pipelines a dry run is running for. The runner is single-replica, so this guard is the whole guard. */
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
@@ -144,8 +148,13 @@ public class DryRunService {
 
     private TrialInputResponse readTrialInput(String pipelineName, DryRunRequest request, InboundCredential caller) {
         TrialInputRequest body = new TrialInputRequest(request.groupKey(), request.from(), request.to(), request.limit());
+        long maxBytes = scanProperties.maxRowBytes().toBytes();
         try {
-            return trialInputClient.fetch(pipelineName, body, caller);
+            return trialInputClient.fetch(pipelineName, body, caller, maxBytes);
+        } catch (PageTooLargeException e) {
+            // Refused rather than read whole: the sample is read on a request thread, and one the heap cannot hold
+            // would end the process instead of this request.
+            throw new DryRunInputTooLargeException(pipelineName, maxBytes);
         } catch (AdasContractMismatchException e) {
             throw new DryRunAdasUnavailableException(DryRunAdasUnavailableException.CONTRACT_MISMATCH, e.getMessage(), e);
         } catch (RestClientResponseException e) {

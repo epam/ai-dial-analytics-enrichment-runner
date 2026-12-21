@@ -41,6 +41,9 @@ import java.util.Set;
  * message that already says what failed, such as a transport failure naming the call and its timeout. Never the
  * stack of a failure whose cause chain holds an HTTP rejection, which would print the response body
  * ({@link LogSafe}). A held execution is logged at DEBUG only.
+ *
+ * <p>It also counts each execution the scheduler finds dead ({@code runner.executions.dead}), so a runner that keeps
+ * being killed mid-execution, for example by exhausting its heap, is visible in metrics as well as in its restarts.
  */
 @Slf4j
 @Component
@@ -55,6 +58,7 @@ public class ExecutionMdcListener extends AbstractSchedulerListener {
     private static final ThreadLocal<WorkerMdc.Scope> SCOPE = new ThreadLocal<>();
 
     private final RunHistoryRepository runHistoryRepository;
+    private final RunnerMetrics runnerMetrics;
 
     @Override
     public void onExecutionStart(CurrentlyExecuting currentlyExecuting) {
@@ -116,6 +120,7 @@ public class ExecutionMdcListener extends AbstractSchedulerListener {
     public void onExecutionDead(Execution execution) {
         log.warn("execution dead: task={} instance={} picked_by={} last_heartbeat={}",
                 execution.getTaskName(), execution.getId(), execution.pickedBy, execution.lastHeartbeat);
+        runnerMetrics.incrementDeadExecution(execution.getTaskName());
     }
 
     private static void closeScope() {

@@ -41,7 +41,9 @@ public class DryRunController {
                     + "pipeline's daily spend. A model or application failure is answered 200 with a `failed` "
                     + "evaluation naming its stage; ADAS's refusal is answered with ADAS's status and code; 409 "
                     + "`dry_run_in_progress`, 429 `spend_budget_exhausted` or `dial_rate_limited`, 422 "
-                    + "`pipeline_not_runnable` or `pipeline_validation_failed` (a `limit` outside 1-5), 503 `adas_unavailable` or `adas_contract_mismatch` otherwise.")
+                    + "`pipeline_not_runnable`, `pipeline_validation_failed` (a `limit` outside 1-5) or "
+                    + "`trial_input_too_large` (a sample past `SCAN_MAX_ROW_BYTES`), 503 `adas_unavailable` or "
+                    + "`adas_contract_mismatch` otherwise.")
     public DryRunResponse dryRun(@PathVariable("name") String pipelineName,
                                  @RequestBody(required = false) JsonNode body,
                                  @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,

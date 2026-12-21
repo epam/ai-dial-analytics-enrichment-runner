@@ -114,6 +114,7 @@ public final class TestPipelines {
         private Double sampleFraction;
         private TransformDto transformOverride;
         private boolean transformOverridden;
+        private Integer rowsPerScan = 1000;
         private Integer rowsPerCall = 25;
         private Integer inputTokenBudget;
         private TransformType transformType = TransformType.LLM;
@@ -155,6 +156,12 @@ public final class TestPipelines {
 
         public Builder triggerCron(String triggerCron) {
             this.triggerCron = triggerCron;
+            return this;
+        }
+
+        /** The pipeline's own {@code advanced.rows_per_scan}; 1000 by default. */
+        public Builder rowsPerScan(Integer rowsPerScan) {
+            this.rowsPerScan = rowsPerScan;
             return this;
         }
 
@@ -262,7 +269,7 @@ public final class TestPipelines {
                     sql ? null : requestTemplate,
                     sql || transformInputs == null ? null : new LinkedHashMap<>(transformInputs),
                     null, sql ? null : route);
-            AdvancedDto advanced = new AdvancedDto(1000, rowsPerCall, 60, sampleFraction, inputTokenBudget);
+            AdvancedDto advanced = new AdvancedDto(rowsPerScan, rowsPerCall, 60, sampleFraction, inputTokenBudget);
             return new PipelineDto(
                     name, transform, sql ? null : responseSchema, grainKey, versionColumn,
                     new TriggerDto(triggerKind, triggerKind == TriggerKind.SCHEDULE ? triggerCron : null, groupBy, readyWhen),

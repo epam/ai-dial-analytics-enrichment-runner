@@ -32,9 +32,22 @@ Read by `docker-entrypoint.sh` and the base image's certificate hook, not by Spr
 | Variable                            | Default   | Required | Description                                                                                             |
 |-------------------------------------|-----------|----------|---------------------------------------------------------------------------------------------------------|
 | `USE_SYSTEM_CA_CERTS`               | _(unset)_ | No       | Any non-empty value (`1`, `true`, `yes`) imports certificates mounted into `/certificates/` at startup. |
-| `JAVA_OPTS`                         | _(empty)_ | No       | Extra JVM arguments appended to the launch command.                                                     |
+| `JAVA_OPTS`                         | _(empty)_ | No       | Extra JVM arguments, placed after the image's heap defaults, so a setting here wins.                    |
 | `DEBUG_OPTS`                        | _(empty)_ | No       | JVM debug arguments, applied before `JAVA_OPTS`.                                                        |
 | `SPRING_CONFIG_ADDITIONAL_LOCATION` | _(unset)_ | No       | External YAML/properties location overriding any property here.                                         |
+
+**Heap defaults.** The entrypoint launches the JVM with `-XX:MaxRAMPercentage=75.0` and
+`-XX:+ExitOnOutOfMemoryError`, each only when none of `JAVA_OPTS`, `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` already
+sets it. The first is left out when they set `-Xmx`, `MaxHeapSize`, `MaxRAMPercentage` or `MaxRAM`. The second is
+left out when they set `ExitOnOutOfMemoryError`, `CrashOnOutOfMemoryError` or `-XX:OnOutOfMemoryError`; a bare
+`-XX:+HeapDumpOnOutOfMemoryError` is not an exit policy, so the dump is written and the process still exits. The
+maximum heap is then three quarters of the container's memory limit, instead of the JVM's own quarter, and the first
+`OutOfMemoryError` ends the process so the orchestrator restarts it, rather than leaving it running with threads that
+died mid-task.
+
+**Give the container a memory limit**, and set its memory request equal to it. The percentage is of the memory the
+JVM detects: with no limit that is the whole node's memory, and three quarters of a node is not a heap a pod can
+count on. To keep the JVM's own default instead, set `JAVA_OPTS=-XX:MaxRAMPercentage=25.0`.
 
 The image's `HEALTHCHECK` follows `HTTP_PORT` and targets `/actuator/health/liveness`, so overriding
 the port does not silently break it. The container persists nothing to its filesystem and runs with a
@@ -177,6 +190,11 @@ items.
 Not configurable: the datasource keeps Spring Boot's HikariCP defaults, so at most 10 connections —
 the ceiling the scheduler's threads, the worker's row parallelism and the serving threads share.
 
+An execution whose process stopped heartbeating, because the runner was killed while it ran, is revived by the
+next process that finds it, and counted by task in `runner.executions.dead` (`runner_executions_dead_total`). A
+counter that keeps rising across restarts is a runner in a crash loop, and its `execution dead` WARN lines name the
+instances caught in it.
+
 ## Upstreams
 
 ### ADAS
@@ -241,6 +259,28 @@ pipeline's mark scan on `GROUP_SCAN_CADENCE`.
 | `SCAN_DEFAULT_CHUNK`      | `scan.default-chunk`      | `25`    | No       | Work-item chunk size when a pipeline declares no `advanced.rows_per_call`.                                                                                       |
 | `SCAN_MAX_INFLIGHT`       | `scan.max-inflight`       | `1000`  | No       | Backpressure: a scan fire is skipped while the pipeline's pending + delayed chunk depth exceeds this.                                                            |
 | `SCAN_MAX_PAGES_PER_FIRE` | `scan.max-pages-per-fire` | `50`    | No       | Per-fire drain budget — at most this many pages per scheduled fire. Shared with the Class-1 lane.                                                                |
+| `SCAN_MAX_PAGE_BYTES`     | `scan.max-page-bytes`     | `16MB`  | No       | Byte budget for one scan page's body. A page past it is abandoned and the same cursor read again with half the rows.                                             |
+| `SCAN_MAX_ROW_BYTES`      | `scan.max-row-bytes`      | `64MB`  | No       | Byte ceiling for a page of one row, where the halving ends; a row past it fails the scan. At least `SCAN_MAX_PAGE_BYTES`.                                        |
+| `SCAN_MAX_CHUNK_BYTES`    | `scan.max-chunk-bytes`    | `4MB`   | No       | Byte budget for one work item's serialized inputs; a chunk may hold fewer rows than `rows_per_call`, and at least one.                                           |
+
+Pages and work items are sized in rows, but they cost heap in bytes, and a pipeline that binds whole request or
+response bodies carries tens of KiB to MiB per row. The three byte settings bound what one page and one work item
+hold, whatever `rows_per_scan` and `rows_per_call` say. A pipeline of ordinary rows never reaches them, so its pages
+and chunks are unchanged.
+
+- **A page** is parsed as it streams in. One whose body passes `SCAN_MAX_PAGE_BYTES` is abandoned before it is held,
+  and the same cursor is read again with half the row limit, live and backfill alike. The smaller limit is remembered
+  per pipeline, in memory, until its declaration changes, and doubles again after a full page that used at most a
+  quarter of the budget. `runner.scan.pages.oversize` (tags `pipeline`, `lane`) counts the abandoned reads, and
+  `runner.scan.page.limit` (tag `pipeline`) shows the limit each pipeline asks for next.
+- **A page of one row** ends the halving and is read up to `SCAN_MAX_ROW_BYTES`, so a single row above the page
+  budget is still read. A row past that ceiling is not: the scan fire or backfill batch fails with a message naming
+  the setting, the cursor stays at the row, and that pipeline's scan stalls there until its inputs are narrowed or
+  the ceiling is raised. Every other pipeline keeps running. A dry run reads its sample under the same ceiling and
+  answers `422 trial_input_too_large` past it.
+- **A work item** closes before the row whose serialized inputs would take it past `SCAN_MAX_CHUNK_BYTES`, which
+  bounds both the `task_data` a queued item stores and what a worker holds while it runs one. A group work item's
+  member rows are bounded instead by ADAS's own row and response-byte caps on `group-rows`.
 
 ### Worker
 

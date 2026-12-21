@@ -114,6 +114,9 @@ class DryRunIntegrationTest {
         registry.add("adas.pipelines.poll-interval-ms", () -> "3600000");
         registry.add("group.sweep-initial-delay", () -> "3600s");
         registry.add("group.sweep-interval", () -> "3600s");
+        // A small ceiling, so a sample past it is a few hundred KiB rather than the default's tens of MiB.
+        registry.add("scan.max-page-bytes", () -> "64KB");
+        registry.add("scan.max-row-bytes", () -> "64KB");
     }
 
     @BeforeEach
@@ -352,6 +355,22 @@ class DryRunIntegrationTest {
     }
 
     // --- refusals ---------------------------------------------------------------------------------------------------
+
+    /** A sample past the row ceiling is refused mid-read, before it is held, rather than risk the runner's heap. */
+    @Test
+    void trialInputPastTheRowCeilingIsRefusedWithNoCall() throws Exception {
+        stubTrialInput(rowPipeline(), List.of(row("e1", "x".repeat(256 * 1024))), null, null);
+        stubChat("{\"label\":\"positive\"}", 10);
+
+        dryRun("{}")
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("trial_input_too_large"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("scan.max-row-bytes")))
+                .andExpect(jsonPath("$.path").value(TRY));
+
+        assertThat(BACKEND.findAll(postRequestedFor(urlPathEqualTo(CHAT_PATH)))).isEmpty();
+        assertThat(spend("calls")).isZero();
+    }
 
     @Test
     void adasRefusalIsAnsweredWithAdasCodeAndNoCall() throws Exception {

@@ -5,6 +5,7 @@ import com.epam.aidial.enrichment.support.CapturingAppender;
 import com.epam.aidial.enrichment.worker.WorkTasks;
 import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
+import org.springframework.util.unit.DataSize;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -18,7 +19,8 @@ class BackpressureGateTest {
     private static final String PIPELINE_NAME = "chat-topic-live";
 
     private final InflightCounter inflightCounter = mock(InflightCounter.class);
-    private final ScanProperties properties = new ScanProperties(1000, 10_000, 25, 1000, 5);
+    private final ScanProperties properties =
+            new ScanProperties(1000, 10_000, 25, 1000, 5, DataSize.ofMegabytes(16), DataSize.ofMegabytes(64), DataSize.ofMegabytes(4));
     private final BackpressureGate gate = new BackpressureGate(inflightCounter, properties);
 
     /**

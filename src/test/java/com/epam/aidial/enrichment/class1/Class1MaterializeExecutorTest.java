@@ -27,6 +27,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.util.unit.DataSize;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.net.SocketTimeoutException;
@@ -61,7 +62,7 @@ class Class1MaterializeExecutorTest {
     private final Class1Properties class1Properties =
             new Class1Properties(10_000, 100_000);
     private final ScanProperties scanProperties =
-            new ScanProperties(1000, 10_000, 25, 1000, 3);
+            new ScanProperties(1000, 10_000, 25, 1000, 3, DataSize.ofMegabytes(16), DataSize.ofMegabytes(64), DataSize.ofMegabytes(4));
     private final RunnerTracer runnerTracer = new RunnerTracer(OpenTelemetry.noop());
     private final AdasProperties adasProperties = new AdasProperties("http://adas", "", 1000, READ_TIMEOUT_MS);
 
@@ -297,7 +298,8 @@ class Class1MaterializeExecutorTest {
     @Test
     void zeroWindowBudgetRecordsMoreToReadAndKeepsCaughtUpAt() {
         Class1MaterializeExecutor zeroBudget = new Class1MaterializeExecutor(pipelineCache, materializeClient,
-                cursorRepository, cursorWriter, class1Properties, new ScanProperties(1000, 10_000, 25, 1000, 0),
+                cursorRepository, cursorWriter, class1Properties,
+                new ScanProperties(1000, 10_000, 25, 1000, 0, DataSize.ofMegabytes(16), DataSize.ofMegabytes(64), DataSize.ofMegabytes(4)),
                 pauseRegistry, runnerMetrics, runnerTracer, adasProperties, mock(PipelineActivity.class), runOutcome);
         cachePipeline();
         when(cursorRepository.findById(PIPELINE_NAME)).thenReturn(Optional.empty());

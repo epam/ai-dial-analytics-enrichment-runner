@@ -16,6 +16,7 @@ import com.epam.aidial.enrichment.configuration.ScanProperties;
 import com.epam.aidial.enrichment.configuration.WorkerProperties;
 import com.epam.aidial.enrichment.dlq.DlqCircuitBreaker;
 import com.epam.aidial.enrichment.dlq.DlqStage;
+import com.epam.aidial.enrichment.exception.AdasMalformedResponseException;
 import com.epam.aidial.enrichment.exception.TransientChunkException;
 import com.epam.aidial.enrichment.observability.status.PipelineActivity;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
@@ -53,8 +54,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.util.unit.DataSize;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -207,7 +210,7 @@ class FailureLogBodySafetyTest {
         Class1MaterializeExecutor executor = new Class1MaterializeExecutor(pipelineCache, materializeClient, cursors,
                 new PipelineCursorWriter(cursors),
                 new Class1Properties(10_000, 100_000),
-                new ScanProperties(1000, 10_000, 25, 1000, 3),
+                new ScanProperties(1000, 10_000, 25, 1000, 3, DataSize.ofMegabytes(16), DataSize.ofMegabytes(64), DataSize.ofMegabytes(4)),
                 mock(PipelinePauseRegistry.class), mock(RunnerMetrics.class), new RunnerTracer(OpenTelemetry.noop()),
                 new AdasProperties("http://adas", "", 1000, 180_000), mock(PipelineActivity.class),
                 mock(PipelineRunOutcome.class));
@@ -221,12 +224,39 @@ class FailureLogBodySafetyTest {
 
     @Test
     void listenerFailureLineForAnHttpRejectionCarriesNoStack() {
-        ExecutionMdcListener listener = new ExecutionMdcListener(mock(RunHistoryRepository.class));
+        ExecutionMdcListener listener = new ExecutionMdcListener(mock(RunHistoryRepository.class), mock(RunnerMetrics.class));
 
         listener.onExecutionComplete(failure(PipelineScanTask.TASK_NAME, PIPELINE, null, adasRejection(), 0));
 
         assertBodyFree();
         assertThat(line("execution failed")).contains("task=pipeline-scan", "instance=" + PIPELINE, "ADAS 422");
+        assertThat(stacks()).isZero();
+    }
+
+    /**
+     * A body that will not parse is a source page the parser quotes from: Jackson names the token it could not read.
+     * The failure line names the response and where the parser stopped, and nothing else.
+     */
+    @Test
+    void listenerFailureLineForMalformedAdasBodyQuotesNoneOfIt() {
+        String token = "BodyMarker4b1e";
+        JacksonException parseFailure = null;
+        try {
+            jsonMapper.readValue("{\"rows\":[" + token + "]}", Map.class);
+        } catch (JacksonException e) {
+            parseFailure = e;
+        }
+        assertThat(parseFailure).isNotNull();
+        // Why the failure carries no cause: the parser's message quotes the body.
+        assertThat(parseFailure.getMessage()).contains(token);
+        ExecutionMdcListener listener = new ExecutionMdcListener(mock(RunHistoryRepository.class), mock(RunnerMetrics.class));
+
+        listener.onExecutionComplete(failure(PipelineScanTask.TASK_NAME, PIPELINE, null,
+                AdasMalformedResponseException.of("scan response for pipeline " + PIPELINE, parseFailure), 0));
+
+        assertThat(capture.events()).isNotEmpty();
+        assertThat(capture.events()).extracting(EventCapture::rendered).noneMatch(text -> text.contains(token));
+        assertThat(line("execution failed")).contains("scan response for pipeline " + PIPELINE, "line 1");
         assertThat(stacks()).isZero();
     }
 

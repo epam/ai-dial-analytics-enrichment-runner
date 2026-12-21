@@ -19,6 +19,7 @@ import com.epam.aidial.enrichment.persistence.PipelineCursorRepository;
 import com.epam.aidial.enrichment.runtime.PipelineRunOutcome;
 import com.epam.aidial.enrichment.scan.BackpressureGate;
 import com.epam.aidial.enrichment.scan.PipelineScanTask;
+import com.epam.aidial.enrichment.scan.ScanPageLimits;
 import com.epam.aidial.enrichment.scan.ScheduleFactory;
 import com.epam.aidial.enrichment.spend.SpendPauseGate;
 import com.epam.aidial.enrichment.spend.SpendService;
@@ -111,6 +112,7 @@ public class PipelineSyncService {
     private final PipelineStateReset stateReset;
     private final PipelinePauseRegistry pauseRegistry;
     private final PipelineActivity pipelineActivity;
+    private final ScanPageLimits scanPageLimits;
 
     /** Last refused generation per pipeline name, so a persistent refusal is logged once, not every poll. */
     private final Map<String, Long> refusedGenerations = new HashMap<>();
@@ -498,10 +500,10 @@ public class PipelineSyncService {
 
     /**
      * Frees per-pipeline resources for pipelines that left the synced set: the rate limiter's bucket, the per-pipeline
-     * metric gauges, the breaker's group-failure count and the gates' last reported transitions — each an in-memory
-     * map keyed by pipeline name, which would otherwise retain an entry per pipeline the runner has ever seen, and
-     * hand a re-created or re-admitted pipeline the failure count or gate state it left behind. A stopped pipeline
-     * stays in the synced set and keeps them.
+     * metric gauges, the breaker's group-failure count, the scan's learned page limit and the gates' last reported
+     * transitions — each an in-memory map keyed by pipeline name, which would otherwise retain an entry per pipeline
+     * the runner has ever seen, and hand a re-created or re-admitted pipeline the failure count or gate state it left
+     * behind. A stopped pipeline stays in the synced set and keeps them.
      */
     private void evictRemovedPipelines(Set<String> previous, Set<String> desired) {
         for (String pipelineName : previous) {
@@ -518,6 +520,7 @@ public class PipelineSyncService {
         spendPauseGate.evict(pipelineName);
         backpressureGate.evict(pipelineName);
         groupReadinessSweep.evict(pipelineName);
+        scanPageLimits.forget(pipelineName);
     }
 
     /**

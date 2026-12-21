@@ -17,7 +17,9 @@ import tools.jackson.databind.json.JsonMapper;
  * it: the caller's own credential is sent instead of the runner's service {@code Api-Key}, so ADAS applies that
  * person's column and row restrictions, the arm gate and the {@code app-routes} allowlist. Only when there is no
  * caller credential — a runner admitting unauthenticated callers — is the service key sent, since there is then no
- * caller identity to preserve.
+ * caller identity to preserve. The rows are parsed as they stream in (see {@link AdasJsonBody}), and the read is
+ * abandoned with {@link com.epam.aidial.enrichment.exception.PageTooLargeException} once the body passes the caller's
+ * byte budget.
  */
 @Component
 @LogExecution
@@ -34,7 +36,13 @@ public class AdasTrialInputClient {
         this.jsonMapper = jsonMapper;
     }
 
-    public TrialInputResponse fetch(String pipelineName, TrialInputRequest request, InboundCredential caller) {
+    /**
+     * Reads the trial input, abandoning it once its body passes {@code maxBytes}.
+     *
+     * @throws com.epam.aidial.enrichment.exception.PageTooLargeException when the body passes {@code maxBytes}
+     */
+    public TrialInputResponse fetch(String pipelineName, TrialInputRequest request, InboundCredential caller,
+                                    long maxBytes) {
         RestClient.RequestBodySpec call = restClient.post()
                 .uri("/v1/pipelines/{name}/trial-input", pipelineName)
                 .contentType(MediaType.APPLICATION_JSON);
@@ -43,10 +51,8 @@ public class AdasTrialInputClient {
         } else if (StringUtils.isNotBlank(properties.apiKey())) {
             call = call.header(AdasClientConfiguration.API_KEY_HEADER, properties.apiKey());
         }
-        String body = call.body(jsonMapper.writeValueAsString(request)).retrieve().body(String.class);
-        if (StringUtils.isBlank(body)) {
-            throw new IllegalStateException("Empty trial-input response for pipeline " + pipelineName);
-        }
-        return jsonMapper.readValue(body, TrialInputResponse.class);
+        return call.body(jsonMapper.writeValueAsString(request))
+                .exchange((httpRequest, response) -> AdasJsonBody.read(response, jsonMapper, TrialInputResponse.class,
+                        maxBytes, "trial-input response for pipeline " + pipelineName).value());
     }
 }

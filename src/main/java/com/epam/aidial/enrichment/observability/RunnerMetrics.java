@@ -121,6 +121,10 @@ public class RunnerMetrics {
     private final Map<String, Counter> inputBudgetCutsByPipeline = new ConcurrentHashMap<>();
     private final Map<String, Counter> backfillBatchFailuresByPipeline = new ConcurrentHashMap<>();
     private final Map<CursorLane, Counter> cursorStalls = new EnumMap<>(CursorLane.class);
+    private final Map<String, Long> pageLimitByPipeline = new ConcurrentHashMap<>();
+    private final Map<String, Gauge> pageLimitGauges = new ConcurrentHashMap<>();
+    private final Map<String, Map<ScanLane, Counter>> oversizePages = new ConcurrentHashMap<>();
+    private final Map<String, Counter> deadExecutions = new ConcurrentHashMap<>();
     private final Map<PreFoldWorkItem.Lane, Counter> preFoldWorkItems =
             new EnumMap<>(PreFoldWorkItem.Lane.class);
     // Nested per pipeline, not flat on "pipeline|reason": eviction has to drop every reason a pipeline ever
@@ -457,6 +461,49 @@ public class RunnerMetrics {
     }
 
     /**
+     * The drains that read scan pages, as a bounded tag for the abandoned-read counter: the live scan, which serves
+     * the row and group lanes alike, and a backfill run.
+     */
+    public enum ScanLane {
+        LIVE, BACKFILL;
+
+        public String tag() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /**
+     * Records an execution the scheduler found dead, its process having stopped heartbeating: a runner that was
+     * killed, most often for exhausting its heap or memory limit, while the execution ran. Tagged by task alone, so a
+     * crash loop shows which kind of work it is caught in; the {@code execution dead} WARN line names the instance.
+     */
+    public void incrementDeadExecution(String taskName) {
+        deadExecutions.computeIfAbsent(taskName, task -> Counter.builder("runner.executions.dead").tag("task", task)
+                .register(registry)).increment();
+    }
+
+    /**
+     * Records a scan read abandoned because its body passed {@code scan.max-page-bytes}. Not a failure: the same
+     * cursor is read again with half the limit. Counted because the halving is otherwise silent, and a pipeline whose
+     * pages keep being halved reads as merely slow.
+     */
+    public void incrementOversizePage(String pipelineName, ScanLane lane) {
+        oversizePages.computeIfAbsent(pipelineName, name -> new ConcurrentHashMap<>())
+                .computeIfAbsent(lane, l -> Counter.builder("runner.scan.pages.oversize")
+                        .tag("pipeline", pipelineName).tag("lane", l.tag()).register(registry))
+                .increment();
+    }
+
+    /** Records the row limit a pipeline's next scan page will be requested with, registering its gauge on first sight. */
+    public void recordScanPageLimit(String pipelineName, int limit) {
+        pageLimitByPipeline.put(pipelineName, (long) limit);
+        pageLimitGauges.computeIfAbsent(pipelineName, name ->
+                Gauge.builder("runner.scan.page.limit", pageLimitByPipeline, map -> map.getOrDefault(name, 0L))
+                        .tag("pipeline", name)
+                        .register(registry));
+    }
+
+    /**
      * Records a pipeline's scan lag (seconds), registering a per-pipeline gauge on first sight.
      *
      * <p>A null is "unknown" and deliberately leaves the last recorded value alone. It is <em>not</em> how a
@@ -487,6 +534,11 @@ public class RunnerMetrics {
             registry.remove(spend);
         }
         spendByPipeline.remove(pipelineName);
+        Gauge pageLimit = pageLimitGauges.remove(pipelineName);
+        if (pageLimit != null) {
+            registry.remove(pageLimit);
+        }
+        pageLimitByPipeline.remove(pipelineName);
         Counter class1Rows = class1RowsByPipeline.remove(pipelineName);
         if (class1Rows != null) {
             registry.remove(class1Rows);
@@ -503,6 +555,7 @@ public class RunnerMetrics {
         // one of them goes, or the cardinality this eviction bounds would grow by reason as well as by name.
         removeAll(skippedRows.remove(pipelineName));
         removeAll(refusedPages.remove(pipelineName));
+        removeAll(oversizePages.remove(pipelineName));
     }
 
     private void removeAll(Map<?, Counter> counters) {

@@ -2,6 +2,7 @@ package com.epam.aidial.enrichment.scan;
 
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
 import com.epam.aidial.enrichment.adas.dto.ScanResponse;
+import com.epam.aidial.enrichment.configuration.ScanProperties;
 import com.epam.aidial.enrichment.dlq.DlqStage;
 import com.epam.aidial.enrichment.exception.InputMappingException;
 import com.epam.aidial.enrichment.exception.ScanPageColumnException;
@@ -12,7 +13,9 @@ import com.epam.aidial.enrichment.worker.ChunkRow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +37,13 @@ import java.util.Map;
  *
  * <p>A row's {@code __partition_v}, when ADAS returned one, is carried onto its {@link ChunkRow} unchanged so the
  * write-back can echo it (see {@link ChunkRow}).
+ *
+ * <p><b>A chunk is bounded by bytes as well as rows.</b> A chunk closes at {@code rows_per_call} rows, or before the
+ * row whose mapped inputs would take it past {@code scan.max-chunk-bytes}, whichever comes first, and always holds
+ * at least one row. A row's size is its inputs serialized exactly as the work item will persist them, counted
+ * without a buffer. That bounds both the {@code task_data} a queued item stores and what a worker holds while it
+ * runs one: at a fixed row count, a pipeline that binds whole request and response bodies would otherwise put tens
+ * of megabytes into one item.
  */
 @Slf4j
 @Component
@@ -43,6 +53,8 @@ public class ChunkBuilder {
     private final Sampler sampler;
     private final InputMapper inputMapper;
     private final RunnerMetrics runnerMetrics;
+    private final JsonMapper jsonMapper;
+    private final ScanProperties scanProperties;
 
     public ChunkBatch build(PipelineDto pipeline, int chunkSize, ScanResponse page) {
         int safeChunkSize = Math.max(1, chunkSize); // guard: a pipeline with rows_per_call <= 0 must not loop forever
@@ -89,11 +101,7 @@ public class ChunkBuilder {
             }
         }
 
-        List<ChunkPayload> chunks = new ArrayList<>();
-        for (int i = 0; i < kept.size(); i += safeChunkSize) {
-            List<ChunkRow> slice = kept.subList(i, Math.min(i + safeChunkSize, kept.size()));
-            chunks.add(new ChunkPayload(pipeline.name(), pipeline.generation(), new ArrayList<>(slice)));
-        }
+        List<ChunkPayload> chunks = chunk(pipeline, kept, safeChunkSize, scanProperties.maxChunkBytes().toBytes());
         if (!dlqItems.isEmpty()) {
             // The per-row catch above is silent, and a page whose every kept row fails to map produces no chunk and
             // so no worker line either. Counts and the stage only: the mapping error can quote the row.
@@ -103,6 +111,52 @@ public class ChunkBuilder {
         PageAccounting accounting = accountant.accountFor(rows.size());
         publishSkips(pipeline.name(), accounting);
         return new ChunkBatch(chunks, dlqItems, accounting);
+    }
+
+    /**
+     * Splits the kept rows into chunks of at most {@code maxRows} rows and, but for a single row, at most
+     * {@code maxBytes} of serialized inputs, keeping page order.
+     */
+    private List<ChunkPayload> chunk(PipelineDto pipeline, List<ChunkRow> kept, int maxRows, long maxBytes) {
+        List<ChunkPayload> chunks = new ArrayList<>();
+        List<ChunkRow> current = new ArrayList<>();
+        long currentBytes = 0;
+        for (ChunkRow row : kept) {
+            long size = serializedSize(row);
+            if (!current.isEmpty() && (current.size() >= maxRows || currentBytes + size > maxBytes)) {
+                chunks.add(new ChunkPayload(pipeline.name(), pipeline.generation(), current));
+                current = new ArrayList<>();
+                currentBytes = 0;
+            }
+            current.add(row);
+            currentBytes += size;
+        }
+        if (!current.isEmpty()) {
+            chunks.add(new ChunkPayload(pipeline.name(), pipeline.generation(), current));
+        }
+        return chunks;
+    }
+
+    /** The bytes a row's mapped inputs take serialized, counted as they are written and never held. */
+    private long serializedSize(ChunkRow row) {
+        ByteCounter counter = new ByteCounter();
+        jsonMapper.writeValue(counter, row.getInputs());
+        return counter.count;
+    }
+
+    /** An output stream that keeps only the number of bytes written to it. */
+    private static final class ByteCounter extends OutputStream {
+        private long count;
+
+        @Override
+        public void write(int b) {
+            count++;
+        }
+
+        @Override
+        public void write(byte[] buffer, int offset, int length) {
+            count += length;
+        }
     }
 
     /**

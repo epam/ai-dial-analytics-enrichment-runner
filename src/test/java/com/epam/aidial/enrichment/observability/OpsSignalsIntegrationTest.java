@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -100,6 +101,39 @@ class OpsSignalsIntegrationTest {
                 .contains("runner_pipelines_unsupported")
                 // Pre-registered, so the series exists before the first stall rather than appearing with it.
                 .contains("runner_cursor_stalls");
+    }
+
+    /** The memory-guard series, under the names docs/configuration.md lists, rising one per dead execution. */
+    @Test
+    void memoryGuardSignalsAreScrapedUnderTheirDocumentedNames() throws Exception {
+        String before = scrape();
+        double deadBefore = Math.max(0, sample(before, "runner_executions_dead_total", "task=\"enrich-group\""));
+
+        runnerMetrics.incrementDeadExecution("enrich-group");
+        runnerMetrics.incrementDeadExecution("enrich-group");
+        runnerMetrics.incrementOversizePage(PIPELINE_NAME, RunnerMetrics.ScanLane.BACKFILL);
+        runnerMetrics.recordScanPageLimit(PIPELINE_NAME, 500);
+        String after = scrape();
+
+        assertThat(sample(after, "runner_executions_dead_total", "task=\"enrich-group\"") - deadBefore).isEqualTo(2.0);
+        assertThat(sample(after, "runner_scan_pages_oversize_total", "pipeline=\"" + PIPELINE_NAME + "\"", "lane=\"backfill\""))
+                .isGreaterThanOrEqualTo(1.0);
+        assertThat(sample(after, "runner_scan_page_limit", "pipeline=\"" + PIPELINE_NAME + "\"")).isEqualTo(500.0);
+        runnerMetrics.evictPipeline(PIPELINE_NAME);
+    }
+
+    private String scrape() throws Exception {
+        return mockMvc.perform(get("/actuator/prometheus")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    /** The value of the one series of {@code name} whose labels contain every fragment, or -1 when there is none. */
+    private static double sample(String scrape, String name, String... labels) {
+        return scrape.lines()
+                .filter(line -> line.startsWith(name + "{") || line.startsWith(name + " "))
+                .filter(line -> Arrays.stream(labels).allMatch(line::contains))
+                .mapToDouble(line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)))
+                .findFirst().orElse(-1);
     }
 
     @Test
