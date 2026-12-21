@@ -11,6 +11,7 @@ import com.epam.aidial.enrichment.exception.DryRunAdasRefusalException;
 import com.epam.aidial.enrichment.exception.DryRunAdasUnavailableException;
 import com.epam.aidial.enrichment.exception.DryRunBodyException;
 import com.epam.aidial.enrichment.exception.DryRunInProgressException;
+import com.epam.aidial.enrichment.exception.DryRunInputTooLargeException;
 import com.epam.aidial.enrichment.exception.DryRunLimitException;
 import com.epam.aidial.enrichment.exception.ErrorMessages;
 import com.epam.aidial.enrichment.exception.InvalidCursorException;
@@ -201,6 +202,12 @@ public class DefaultExceptionHandler {
     @ExceptionHandler(DryRunLimitException.class)
     public ErrorView handleDryRunLimit(HttpServletRequest req, DryRunLimitException ex) {
         return new ErrorView(req, HttpStatus.UNPROCESSABLE_CONTENT, "pipeline_validation_failed", ex.getMessage());
+    }
+
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+    @ExceptionHandler(DryRunInputTooLargeException.class)
+    public ErrorView handleDryRunInputTooLarge(HttpServletRequest req, DryRunInputTooLargeException ex) {
+        return new ErrorView(req, HttpStatus.UNPROCESSABLE_CONTENT, "trial_input_too_large", ex.getMessage());
     }
 
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)

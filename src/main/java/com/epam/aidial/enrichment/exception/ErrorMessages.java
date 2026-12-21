@@ -74,8 +74,10 @@ public final class ErrorMessages {
      * A short, classified description of why {@code failure} happened, safe to store and serve.
      *
      * <ul>
-     *   <li>the curated message of the runner's own refusals — a page missing a column, an unaccounted page, an
-     *       incompatible ADAS — and of an ADAS call that failed in transport, which names the call and the timeout;</li>
+     *   <li>the curated message of the runner's own refusals — a page missing a column, an unaccounted page, a row
+     *       too large to read, an incompatible ADAS — of an ADAS call that failed in transport, which names the call
+     *       and the timeout, and of an ADAS body that would not parse, which names the response and where it
+     *       stopped;</li>
      *   <li>{@code "ADAS <status> <error code>"} for a rejection ADAS produced, {@code "HTTP <status>"} for any other
      *       (DIAL, or an ingress), never its body;</li>
      *   <li>the failure's type otherwise — the wrapper's and its root cause's when they differ, since a wrapper
@@ -127,7 +129,9 @@ public final class ErrorMessages {
         return failure instanceof ScanPageColumnException
                 || failure instanceof UnaccountedScanPageException
                 || failure instanceof AdasContractException
-                || failure instanceof AdasTransportException;
+                || failure instanceof AdasTransportException
+                || failure instanceof AdasMalformedResponseException
+                || failure instanceof ScanRowTooLargeException;
     }
 
     /** The simple name, or the qualified one for an anonymous or local class, whose simple name is empty. */

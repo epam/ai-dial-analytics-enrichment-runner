@@ -32,9 +32,18 @@ Read by `docker-entrypoint.sh` and the base image's certificate hook, not by Spr
 | Variable                            | Default   | Required | Description                                                                                             |
 |-------------------------------------|-----------|----------|---------------------------------------------------------------------------------------------------------|
 | `USE_SYSTEM_CA_CERTS`               | _(unset)_ | No       | Any non-empty value (`1`, `true`, `yes`) imports certificates mounted into `/certificates/` at startup. |
-| `JAVA_OPTS`                         | _(empty)_ | No       | Extra JVM arguments appended to the launch command.                                                     |
+| `JAVA_OPTS`                         | _(empty)_ | No       | Extra JVM arguments, placed after the heap defaults below, so a setting here wins.                      |
 | `DEBUG_OPTS`                        | _(empty)_ | No       | JVM debug arguments, applied before `JAVA_OPTS`.                                                        |
 | `SPRING_CONFIG_ADDITIONAL_LOCATION` | _(unset)_ | No       | External YAML/properties location overriding any property here.                                         |
+
+**Heap defaults.** The entrypoint adds each option below unless `JAVA_OPTS`, `JAVA_TOOL_OPTIONS` or
+`JDK_JAVA_OPTIONS` already sets it. **Give the container a memory limit**, with the request equal to it: without one,
+the heap is sized from the node's memory.
+
+| Option                        | Effect                                                                           | Left out when the options set                                                   |
+|-------------------------------|----------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
+| `-XX:MaxRAMPercentage=75.0`   | Maximum heap is three quarters of the container's memory limit.                  | `-Xmx`, `MaxHeapSize`, `MaxRAMPercentage` or `MaxRAM`                           |
+| `-XX:+ExitOnOutOfMemoryError` | The first `OutOfMemoryError` ends the process, and the orchestrator restarts it. | `ExitOnOutOfMemoryError`, `CrashOnOutOfMemoryError` or `-XX:OnOutOfMemoryError` |
 
 The image's `HEALTHCHECK` follows `HTTP_PORT` and targets `/actuator/health/liveness`, so overriding
 the port does not silently break it. The container persists nothing to its filesystem and runs with a
@@ -167,12 +176,12 @@ parameters in `POSTGRES_OPS`. See [`cloud-sql-access.md`](cloud-sql-access.md).
 The Postgres-backed queue for recurring scan and materialize ticks, group sweeps, and enrichment work
 items.
 
-| Variable                        | Property                        | Default | Required | Description                                                                                                                                     |
-|---------------------------------|---------------------------------|---------|----------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| `DB_SCHEDULER_HEARTBEAT`        | `db-scheduler.heartbeat`        | `45s`   | No       | How often a running execution updates its heartbeat. Tuned below the library default so a crashed replica's in-flight work is revived promptly. |
-| `DB_SCHEDULER_POLLING_INTERVAL` | `db-scheduler.polling-interval` | `10s`   | No       | How often the scheduler polls for due executions.                                                                                               |
-| `DB_SCHEDULER_THREADS`          | `db-scheduler.threads`          | `3`     | No       | Worker threads consuming due executions. Keep threads × ADAS's 2 GiB read ceiling under ClickHouse's free memory; 8 GiB fits 3, 16 GiB fits 5.  |
-| `DB_SCHEDULER_AUTO_START`       | `db-scheduler.auto-start`       | `true`  | No       | Whether the scheduler starts polling on application start.                                                                                      |
+| Variable                        | Property                        | Default | Required | Description                                                                                                                                                                                      |
+|---------------------------------|---------------------------------|---------|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `DB_SCHEDULER_HEARTBEAT`        | `db-scheduler.heartbeat`        | `45s`   | No       | How often a running execution updates its heartbeat. Tuned below the library default so a crashed replica's in-flight work is revived promptly; each revival counts in `runner.executions.dead`. |
+| `DB_SCHEDULER_POLLING_INTERVAL` | `db-scheduler.polling-interval` | `10s`   | No       | How often the scheduler polls for due executions.                                                                                                                                                |
+| `DB_SCHEDULER_THREADS`          | `db-scheduler.threads`          | `3`     | No       | Worker threads consuming due executions. Keep threads × ADAS's 2 GiB read ceiling under ClickHouse's free memory; 8 GiB fits 3, 16 GiB fits 5.                                                   |
+| `DB_SCHEDULER_AUTO_START`       | `db-scheduler.auto-start`       | `true`  | No       | Whether the scheduler starts polling on application start.                                                                                                                                       |
 
 Not configurable: the datasource keeps Spring Boot's HikariCP defaults, so at most 10 connections —
 the ceiling the scheduler's threads, the worker's row parallelism and the serving threads share.
@@ -232,7 +241,8 @@ everything here.
 Page sizing for the row lane, and for a group pipeline's dirty-mark. A pipeline's own `advanced.*`
 knobs override the defaults; the `MAX` values are ceilings the runner clamps to. There is no cadence
 here: a row-grain pipeline, on this lane or the Class-1 one, fires on its `trigger.cron`, and a group
-pipeline's mark scan on `GROUP_SCAN_CADENCE`.
+pipeline's mark scan on `GROUP_SCAN_CADENCE`. The `SCAN_MAX_*_BYTES` settings bound the heap a pipeline of heavy
+rows, such as whole request or response bodies, can take; ordinary rows never reach them.
 
 | Variable                  | Property                  | Default | Required | Description                                                                                                                                                      |
 |---------------------------|---------------------------|---------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -241,6 +251,9 @@ pipeline's mark scan on `GROUP_SCAN_CADENCE`.
 | `SCAN_DEFAULT_CHUNK`      | `scan.default-chunk`      | `25`    | No       | Work-item chunk size when a pipeline declares no `advanced.rows_per_call`.                                                                                       |
 | `SCAN_MAX_INFLIGHT`       | `scan.max-inflight`       | `1000`  | No       | Backpressure: a scan fire is skipped while the pipeline's pending + delayed chunk depth exceeds this.                                                            |
 | `SCAN_MAX_PAGES_PER_FIRE` | `scan.max-pages-per-fire` | `50`    | No       | Per-fire drain budget — at most this many pages per scheduled fire. Shared with the Class-1 lane.                                                                |
+| `SCAN_MAX_PAGE_BYTES`     | `scan.max-page-bytes`     | `16MB`  | No       | Byte budget for one scan page's body, live and backfill. A page past it is read again with half the rows; that limit is kept per pipeline, in memory.            |
+| `SCAN_MAX_ROW_BYTES`      | `scan.max-row-bytes`      | `64MB`  | No       | Byte ceiling for one row. A row past it stalls its pipeline's scan; a dry run answers `422 trial_input_too_large`. At least `SCAN_MAX_PAGE_BYTES`.               |
+| `SCAN_MAX_CHUNK_BYTES`    | `scan.max-chunk-bytes`    | `4MB`   | No       | Byte budget for one row-lane work item's serialized inputs; a chunk may hold fewer rows than `rows_per_call`, and at least one.                                  |
 
 ### Worker
 

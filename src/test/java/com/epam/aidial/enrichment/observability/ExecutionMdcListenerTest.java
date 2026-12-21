@@ -30,12 +30,14 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ExecutionMdcListenerTest {
 
     private final RunHistoryRepository runHistoryRepository = mock(RunHistoryRepository.class);
-    private final ExecutionMdcListener listener = new ExecutionMdcListener(runHistoryRepository);
+    private final RunnerMetrics runnerMetrics = mock(RunnerMetrics.class);
+    private final ExecutionMdcListener listener = new ExecutionMdcListener(runHistoryRepository, runnerMetrics);
 
     @AfterEach
     void clearMdc() {
@@ -183,6 +185,17 @@ class ExecutionMdcListenerTest {
         } finally {
             capture.detach();
         }
+    }
+
+    /** A dead execution is counted by task, so a runner killed mid-execution shows which kind of work it was in. */
+    @Test
+    void deadExecutionIsCountedByTask() {
+        String id = DeterministicId.backfillChunkInstanceId("run-9", 3, "c1", 0);
+
+        listener.onExecutionDead(new Execution(Instant.now(), new TaskInstance<>(EnrichChunkTask.TASK_NAME, id,
+                new ChunkPayload("r3", 3, List.of()))));
+
+        verify(runnerMetrics).incrementDeadExecution(EnrichChunkTask.TASK_NAME);
     }
 
     private <T> Execution start(String task, String id, T data) {

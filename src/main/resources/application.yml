@@ -150,6 +150,9 @@ scan:
   default-chunk: ${SCAN_DEFAULT_CHUNK:25}
   max-inflight: ${SCAN_MAX_INFLIGHT:1000}
   max-pages-per-fire: ${SCAN_MAX_PAGES_PER_FIRE:50}
+  max-page-bytes: ${SCAN_MAX_PAGE_BYTES:16MB}
+  max-row-bytes: ${SCAN_MAX_ROW_BYTES:64MB}
+  max-chunk-bytes: ${SCAN_MAX_CHUNK_BYTES:4MB}
 
 class1:
   default-limit: ${CLASS1_DEFAULT_LIMIT:10000}

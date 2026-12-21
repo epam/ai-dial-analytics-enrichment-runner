@@ -1,6 +1,7 @@
 package com.epam.aidial.enrichment.configuration;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.unit.DataSize;
 
 /**
  * Typed binding for the incremental scan ({@code scan.*}).
@@ -17,6 +18,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param maxInflight      backpressure threshold: a scan fire is skipped when a pipeline's pending +
  *                         delayed chunk depth exceeds this
  * @param maxPagesPerFire  per-fire drain budget: at most this many scan pages per fire
+ * @param maxPageBytes     byte budget for one scan page's response body: a page that passes it is abandoned and
+ *                         asked for again with half the row limit, down to a page of one row
+ * @param maxRowBytes      byte ceiling for a page of one row, the end of the halving: a single row up to this is
+ *                         read whole, and a row past it fails the fire rather than being held. Never below
+ *                         {@code maxPageBytes}
+ * @param maxChunkBytes    byte budget for one work item's rows: a chunk closes before the row that would take its
+ *                         serialized inputs past it, and always holds at least one row
  */
 @ConfigurationProperties(prefix = "scan")
 public record ScanProperties(
@@ -24,7 +32,30 @@ public record ScanProperties(
         int maxScanLimit,
         int defaultChunk,
         int maxInflight,
-        int maxPagesPerFire) {
+        int maxPagesPerFire,
+        DataSize maxPageBytes,
+        DataSize maxRowBytes,
+        DataSize maxChunkBytes) {
+
+    /**
+     * Refuses a missing or non-positive byte budget at startup, where the property that holds it can be named, and a
+     * row ceiling below the page budget, which would refuse a row that a page of several rows may carry.
+     */
+    public ScanProperties {
+        requirePositive(maxPageBytes, "scan.max-page-bytes");
+        requirePositive(maxRowBytes, "scan.max-row-bytes");
+        requirePositive(maxChunkBytes, "scan.max-chunk-bytes");
+        if (maxRowBytes.toBytes() < maxPageBytes.toBytes()) {
+            throw new IllegalArgumentException("scan.max-row-bytes (" + maxRowBytes + ") must be at least "
+                    + "scan.max-page-bytes (" + maxPageBytes + ")");
+        }
+    }
+
+    private static void requirePositive(DataSize size, String property) {
+        if (size == null || size.toBytes() <= 0) {
+            throw new IllegalArgumentException(property + " must be a positive size, such as 16MB; got " + size);
+        }
+    }
 
     /**
      * Resolves and clamps a pipeline's page size: falls back to {@link #defaultScanLimit()} when unset,

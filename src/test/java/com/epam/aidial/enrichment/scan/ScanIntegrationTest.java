@@ -2,9 +2,11 @@ package com.epam.aidial.enrichment.scan;
 
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
 import com.epam.aidial.enrichment.adas.dto.VarDto;
+import com.epam.aidial.enrichment.exception.AdasMalformedResponseException;
 import com.epam.aidial.enrichment.exception.ScanPageColumnException;
 import com.epam.aidial.enrichment.integration.PostgresContainerSupport;
 import com.epam.aidial.enrichment.observability.RunnerMetrics;
+import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
 import com.epam.aidial.enrichment.persistence.DlqItemEntity;
 import com.epam.aidial.enrichment.persistence.PipelineCursorEntity;
 import com.epam.aidial.enrichment.persistence.PipelineCursorRepository;
@@ -61,6 +63,9 @@ class ScanIntegrationTest {
     private PipelineCursorRepository cursorRepository;
 
     @Autowired
+    private PipelinePauseRegistry pauseRegistry;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -89,6 +94,8 @@ class ScanIntegrationTest {
     void reset() {
         ADAS.resetAll();
         jdbcTemplate.execute("TRUNCATE scheduled_tasks, pipeline_cursor, dlq_item");
+        // The dead-letter test trips the breaker, whose pause would otherwise skip every later test's fire.
+        pauseRegistry.resume(PIPELINE_NAME);
         PipelineDto pipeline = TestPipelines.scanPipeline(PIPELINE_NAME, 2,
                 TestPipelines.columnVar("prompt", "request_body"));
         pipelineCache.replaceAll(Map.of(PIPELINE_NAME, pipeline));
@@ -208,6 +215,26 @@ class ScanIntegrationTest {
         assertThat(chunkCount()).isEqualTo(1);
         assertThat(dlqCount()).isZero();
         assertThat(nullGrainKeySkips()).isEqualTo(1);
+    }
+
+    /**
+     * A body that is not JSON fails the fire exactly as a page the runner could not use does: the cursor stays where it
+     * was, nothing is enqueued or dead-lettered, and the next cadence reads the same range. The failure names the
+     * response and where the parser stopped, and drops the parser's own message, which quotes the body.
+     */
+    @Test
+    void malformedPageFailsTheFireHoldsTheCursorAndQuotesNothingFromTheBody() {
+        stubScan("{\"rows\":[{\"event_id\":\"e0\",\"request_body\":BodyMarker7c2d}],\"next_cursor\":\"c1\"}");
+
+        assertThatThrownBy(() -> executor.execute(PIPELINE_NAME))
+                .isInstanceOf(AdasMalformedResponseException.class)
+                .hasMessageContaining("scan response for pipeline " + PIPELINE_NAME)
+                .hasMessageNotContaining("BodyMarker7c2d")
+                .hasNoCause();
+
+        assertThat(cursorRepository.findById(PIPELINE_NAME)).isEmpty();
+        assertThat(chunkCount()).isZero();
+        assertThat(dlqCount()).isZero();
     }
 
     private double missingColumnRefusals() {

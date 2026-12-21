@@ -67,6 +67,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
@@ -234,7 +235,7 @@ class BackfillRunOperabilityIntegrationTest {
                 cancelledAt[0] = backfillService.cancel(run.getId()).getFinishedAt();
             }
             return invocation.callRealMethod();
-        }).when(scanClient).scan(anyString(), any(ScanRequest.class));
+        }).when(scanClient).scanBounded(anyString(), any(ScanRequest.class), anyLong());
 
         executor.run(run.getId());
 
@@ -265,7 +266,7 @@ class BackfillRunOperabilityIntegrationTest {
                 executor.run(run.getId());
             }
             return invocation.callRealMethod();
-        }).when(scanClient).scan(anyString(), any(ScanRequest.class));
+        }).when(scanClient).scanBounded(anyString(), any(ScanRequest.class), anyLong());
 
         executor.run(run.getId());
 
@@ -669,7 +670,7 @@ class BackfillRunOperabilityIntegrationTest {
                 pipelineCache.replaceAll(Map.of());
             }
             return page;
-        }).when(scanClient).scan(anyString(), any(ScanRequest.class));
+        }).when(scanClient).scanBounded(anyString(), any(ScanRequest.class), anyLong());
 
         executor.run(run.getId());
 
@@ -775,7 +776,7 @@ class BackfillRunOperabilityIntegrationTest {
                 assertThat(backfillService.resume(run.getId()).getPipelineGeneration()).isEqualTo(2);
             }
             return invocation.callRealMethod();
-        }).when(scanClient).scan(anyString(), any(ScanRequest.class));
+        }).when(scanClient).scanBounded(anyString(), any(ScanRequest.class), anyLong());
 
         executor.run(run.getId());
 

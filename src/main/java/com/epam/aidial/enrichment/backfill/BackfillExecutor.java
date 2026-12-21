@@ -1,7 +1,6 @@
 package com.epam.aidial.enrichment.backfill;
 
 import com.epam.aidial.enrichment.adas.AdasMaterializeClient;
-import com.epam.aidial.enrichment.adas.AdasScanClient;
 import com.epam.aidial.enrichment.adas.dto.MaterializeRequest;
 import com.epam.aidial.enrichment.adas.dto.MaterializeResponse;
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
@@ -19,6 +18,7 @@ import com.epam.aidial.enrichment.persistence.RunHistoryRepository;
 import com.epam.aidial.enrichment.scan.ChunkBatch;
 import com.epam.aidial.enrichment.scan.ChunkBuilder;
 import com.epam.aidial.enrichment.scan.CursorGuard;
+import com.epam.aidial.enrichment.scan.ScanPageReader;
 import com.epam.aidial.enrichment.scan.group.GroupMarkBatch;
 import com.epam.aidial.enrichment.scan.group.GroupMarkBuilder;
 import com.epam.aidial.enrichment.spend.SpendPauseGate;
@@ -67,7 +67,7 @@ public class BackfillExecutor {
 
     private final RunHistoryRepository runHistoryRepository;
     private final PipelineCache pipelineCache;
-    private final AdasScanClient scanClient;
+    private final ScanPageReader scanPageReader;
     private final ChunkBuilder chunkBuilder;
     private final GroupMarkBuilder groupMarkBuilder;
     private final AdasMaterializeClient materializeClient;
@@ -223,13 +223,13 @@ public class BackfillExecutor {
 
     /**
      * The row and group lanes: both scan, and differ only in what the page becomes — chunks for a row pipeline,
-     * dirty marks for a group pipeline.
+     * dirty marks for a group pipeline. The page is bounded by bytes exactly as the live scan's is, and starts from
+     * the limit the live scan learned (see {@link ScanPageReader}).
      */
     private PageOutcome scanPage(String runId, String pipelineName, PipelineDto pipeline,
                                  BackfillWindow window, String cursorBefore) {
-        ScanResponse page = scanClient.scan(pipelineName,
-                new ScanRequest(cursorBefore, scanProperties.resolveScanLimit(pipeline.rowsPerScan()),
-                        window.from(), window.to()));
+        ScanResponse page = scanPageReader.read(pipeline, RunnerMetrics.ScanLane.BACKFILL,
+                limit -> new ScanRequest(cursorBefore, limit, window.from(), window.to()));
 
         if (PipelineRouting.isGroup(pipeline)) {
             GroupMarkBatch batch = groupMarkBuilder.build(pipeline, page);
