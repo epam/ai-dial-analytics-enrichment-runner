@@ -315,21 +315,55 @@ future line in the enrichment path and the cost of breaking one is source conten
 
 ### Requirement: The heap is sized from the container, and exhausting it ends the process
 
-The container image SHALL launch the JVM with a maximum heap of 75% of the container's memory, and SHALL make it
-exit on its first `OutOfMemoryError`. Each default SHALL apply only when `JAVA_OPTS`, `JAVA_TOOL_OPTIONS` and
-`JDK_JAVA_OPTIONS` leave that setting unset. The JVM's own default heap is a quarter of the container. The
-percentage is of the memory the JVM detects, which is the node's when the container has no memory limit, so a
-deployment SHALL give the container one.
+The container image SHALL launch the JVM with a maximum heap of the container's memory limit less a reserve of
+384 MiB plus a sixteenth of the limit, for the memory the JVM uses outside the heap, and never less than a quarter of
+the limit. It SHALL make the JVM exit on its first `OutOfMemoryError`. Each default SHALL apply only when `JAVA_OPTS`,
+`JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` leave that setting unset; an initial heap (`-Xms` or `InitialHeapSize`)
+also leaves the maximum to the JVM, which refuses an initial heap above an explicit maximum. When the container has no
+memory limit, or none can be read, the image SHALL add no heap setting, so the JVM's own default of a quarter of the
+memory it detects applies. A deployment SHALL give the container a limit. At startup the image SHALL write one line to
+standard error naming the heap it set and the limit it came from, or why it set none. The reserve is mostly fixed
+rather than a share of the container because most of the memory outside the heap follows the classes loaded and the
+threads running, not the container's size; the sixteenth covers the collector's own structures, which grow with the
+heap.
 
 #### Scenario: The image defaults the heap to most of the container
 
 - **GIVEN** the image run in a container limited to 1 GiB with no JVM options set
 - **WHEN** the runner starts
-- **THEN** its maximum heap is about 768 MiB rather than the JVM's default of 256 MiB
+- **THEN** its maximum heap is 576 MiB rather than the JVM's default of 256 MiB, and the other 448 MiB of the limit
+  stays free for memory outside the heap
+
+#### Scenario: The reserve grows slowly with the limit
+
+- **GIVEN** the image run in a container limited to 4 GiB with no JVM options set
+- **WHEN** the runner starts
+- **THEN** its maximum heap is 3456 MiB, the limit less a 640 MiB reserve: 384 MiB plus a sixteenth of the limit
+
+#### Scenario: A small container keeps the JVM's default share
+
+- **GIVEN** the image run in a container limited to 512 MiB with no JVM options set
+- **WHEN** the runner starts
+- **THEN** its maximum heap is 128 MiB, a quarter of the limit, because the limit less the reserve would be smaller
+
+#### Scenario: No memory limit leaves the JVM's default
+
+- **GIVEN** the image run in a container with no memory limit, and no JVM options set
+- **WHEN** the runner starts
+- **THEN** the image adds no heap setting, the JVM sizes its heap at its own default, and the startup line says no
+  limit was found and where it looked
+
+#### Scenario: The startup line names the choice
+
+- **GIVEN** the image run in a container limited to 1 GiB with no JVM options set
+- **WHEN** the runner starts
+- **THEN** one line on standard error names the 576 MiB heap, the 1024 MiB limit and the 448 MiB reserve, and
+  nothing is added to standard output
 
 #### Scenario: An operator's heap setting wins
 
-- **GIVEN** `JAVA_OPTS` setting `-Xmx512m`, or any of the three variables setting `MaxRAMPercentage`
+- **GIVEN** `JAVA_OPTS` setting `-Xmx512m`, or any of the three variables setting `MaxRAMPercentage`, `MaxRAM`,
+  `MaxHeapSize`, `-Xms` or `InitialHeapSize`
 - **WHEN** the runner starts
 - **THEN** the image adds no heap setting of its own, and the operator's setting is in force
 
