@@ -16,15 +16,62 @@ DEBUG_OPTS=${DEBUG_OPTS:-}
 JAVA_OPTS=${JAVA_OPTS:-}
 
 # Heap defaults, each applied only when none of the three variables the JVM reads options from sets it already.
-# The JVM's own maximum heap is a quarter of the container's memory, which one page of heavy rows can exhaust; the
-# runner keeps no off-heap cache, so three quarters leave ample room for metaspace, thread stacks and buffers. An
-# OutOfMemoryError ends the process rather than leaving it running with threads that died mid-task; the orchestrator
-# restarts it. A heap dump on OutOfMemoryError is not an exit policy, so it keeps the exit default.
+#
+# The JVM's own maximum heap is a quarter of the container's memory, which one page of heavy rows can exhaust. The
+# memory the JVM uses outside the heap (metaspace, code cache, thread stacks, the collector's and the compiler's
+# native memory) follows the classes loaded and the threads running, not the container: it is a few hundred MiB
+# whatever the limit. So the maximum heap is the container's memory limit less a fixed reserve for it. A percentage
+# would leave too little room in a small container, where the kernel then kills the process before the heap is full,
+# and waste it in a large one. In a container under about 1.75 GiB the JVM picks the Serial collector, which keeps the
+# heap it has grown into, so the whole maximum heap must be assumed resident. The heap never goes below the JVM's own
+# default of a quarter of the limit. With no limit the kernel has nothing to enforce, and the JVM keeps its default.
+#
+# An OutOfMemoryError ends the process rather than leaving it running with threads that died mid-task; the
+# orchestrator restarts it. A heap dump on OutOfMemoryError is not an exit policy, so it keeps the exit default.
+HEAP_RESERVE_MIB=448
+# The container runtime mounts the container's own cgroup here, under cgroup v2 and v1 alike; tests point it at a
+# fake hierarchy.
+CGROUP_ROOT=${ENTRYPOINT_CGROUP_ROOT:-/sys/fs/cgroup}
+
+# Prints the container's memory limit in bytes, or fails when there is none: "max" under cgroup v2, a value too large
+# to be a real limit (cgroup v1 reports none as a value near 2^63), or no readable file.
+container_memory_limit() {
+  local file value
+  for file in "$CGROUP_ROOT/memory.max" "$CGROUP_ROOT/memory/memory.limit_in_bytes"; do
+    [ -r "$file" ] || continue
+    read -r value < "$file" || true
+    case "$value" in
+      ''|*[!0-9]*) return 1 ;;
+    esac
+    # At most 18 digits is under 2^60 bytes, and safe in the shell's 64-bit arithmetic.
+    [ "${#value}" -le 18 ] || return 1
+    echo "$((10#$value))"
+    return 0
+  done
+  return 1
+}
+
 OPERATOR_JVM_OPTS="${JAVA_OPTS} ${JAVA_TOOL_OPTIONS:-} ${JDK_JAVA_OPTIONS:-}"
 HEAP_OPTS=""
 case "$OPERATOR_JVM_OPTS" in
-  *-Xmx*|*MaxHeapSize*|*MaxRAMPercentage*|*MaxRAM=*) ;;
-  *) HEAP_OPTS="-XX:MaxRAMPercentage=75.0" ;;
+  *-Xmx*|*MaxHeapSize*|*MaxRAMPercentage*|*MaxRAM=*)
+    echo "docker-entrypoint: maximum heap set by the JVM options" >&2 ;;
+  *)
+    if LIMIT_BYTES=$(container_memory_limit); then
+      LIMIT_MIB=$((LIMIT_BYTES / 1048576))
+      HEAP_MIB=$((LIMIT_MIB - HEAP_RESERVE_MIB))
+      if [ "$HEAP_MIB" -lt $((LIMIT_MIB / 4)) ]; then
+        HEAP_MIB=$((LIMIT_MIB / 4))
+        echo "docker-entrypoint: maximum heap ${HEAP_MIB} MiB (a quarter of the container memory limit of ${LIMIT_MIB} MiB," \
+          "too small to keep a ${HEAP_RESERVE_MIB} MiB reserve)" >&2
+      else
+        echo "docker-entrypoint: maximum heap ${HEAP_MIB} MiB (container memory limit ${LIMIT_MIB} MiB less a" \
+          "${HEAP_RESERVE_MIB} MiB reserve)" >&2
+      fi
+      HEAP_OPTS="-Xmx${HEAP_MIB}m"
+    else
+      echo "docker-entrypoint: no container memory limit found; the JVM sizes the heap at its own default" >&2
+    fi ;;
 esac
 case "$OPERATOR_JVM_OPTS" in
   *ExitOnOutOfMemoryError*|*CrashOnOutOfMemoryError*|*-XX:OnOutOfMemoryError*) ;;
