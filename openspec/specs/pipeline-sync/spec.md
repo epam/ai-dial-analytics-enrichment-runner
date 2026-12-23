@@ -4,7 +4,9 @@
 Keeping the runner's view of the ADAS pipeline registry current: polling the feed for enabled `enrich`-kind
 pipelines, diffing on each pipeline's generation, admitting only pipelines the runner can actually execute,
 and reconciling one recurring task per pipeline onto the lane its `transform.type` selects.
+
 ## Requirements
+
 ### Requirement: Pipeline registry sync
 
 The runner SHALL periodically poll the ADAS pipeline registry and maintain an in-memory cache of the
@@ -556,9 +558,8 @@ work-item identity requirements in `incremental-scan` and `group-enrichment`.
 ### Requirement: Every ADAS call declares a contract version and every response is checked for its echo
 
 The runner SHALL send an `Adas-Contract-Version` request header, naming the contract version this build
-was written against, on **every** call to ADAS — the sync feed, all four data-plane endpoints and the dry run's
-trial-input read — and
-SHALL verify that each ADAS response carries the same value in a header of the same name. A response whose
+was written against, on **every** call to ADAS — the sync feeds, all four enrichment data-plane endpoints, the dry run's
+trial-input read, and the declaration read, snapshot and snapshot preview of a `pull` pipeline — and SHALL verify that each ADAS response carries the same value in a header of the same name. A response whose
 echo is **absent** SHALL be treated as coming from an ADAS older than the contract; a response whose echo
 **differs** SHALL be treated as coming from an ADAS on the other side of a version bump. Both SHALL be
 classified as *incompatible* and SHALL NOT be interpreted further.
@@ -603,20 +604,26 @@ talking to an ADAS on 6 would meet an unmapped-path `404` it could not tell from
 reading codes, and an ADAS on 7 refuses a runner on 6 on every data-plane call. The echo check refuses the
 pair as a whole instead, and nothing else is added for it.
 
+**Adding the `pull` kind raises it to 8**, on both sides in the same window. Under contract 8 ADAS serves the feed
+`GET /v1/pipelines?kind=pull&view=compiled` and the endpoints `POST /v1/pipelines/{name}/snapshot` and
+`/snapshot/preview` (see the `pull-pipeline` capability). A runner on 7 would never run a `pull` pipeline, with nothing to
+say so, and an ADAS on 7 lacks the endpoints. The echo check refuses the pair as a whole instead, and nothing else is
+added for it.
+
 **No `contract` query parameter SHALL be added to the feed request, and no `contract` member SHALL be
-read from a response body.** Both would duplicate this header. The header already covers the feed, the four data-plane endpoints and the trial-input read, and it covers responses a body member
-cannot reach — a `401`, a `403`, an unmapped-path `404` — which is the distinction that makes an absent
+read from a response body.** Both would duplicate this header. The header already covers every call named above, and it covers responses a body
+member cannot reach — a `401`, a `403`, an unmapped-path `404` — which is the distinction that makes an absent
 echo mean "older than the contract" rather than "malformed". Two integers with one bump condition would
 be two spellings of one fact.
 
-The header SHALL be applied and verified in **one** place on the shared HTTP client rather than in each
-ADAS client class, so a client that is added later cannot omit it. That same place SHALL **record** the
+The header SHALL be applied and verified by **one** component that every HTTP client for ADAS is built with, rather
+than in each ADAS client class, so a client that is added later cannot omit it. That same component SHALL **record** the
 verdict, because it is the only component that observes every response: a skew beginning between polls is
 met first by whichever call comes first — usually a scan tick or a write-back, not the feed — and a
 verdict recorded only by the poll would leave the paid-work gate (see the `enrichment-worker` capability)
 reading a stale *compatible* for up to a poll interval.
 
-ADAS carries the echo on responses under its `/v1/pipelines` prefix, where all six of this runner's call
+ADAS carries the echo on responses under its `/v1/pipelines` prefix, where all of this runner's call
 sites lie. A call site added outside that prefix SHALL be treated as a change to both halves of the
 contract, since it would receive no echo and be classified as skewed.
 
@@ -679,8 +686,14 @@ without meaning skew, and neither SHALL produce a verdict or change the recorded
 
 #### Scenario: The runner declares contract 7
 
-- **WHEN** the runner makes any call to ADAS, the trial-input read included
-- **THEN** the call carries `Adas-Contract-Version: 7`, and a response echoing `6` is classified incompatible
+- **GIVEN** a runner built on contract `7`, and an ADAS echoing `8`
+- **WHEN** the runner polls the feed
+- **THEN** the response is classified incompatible and no pipeline is admitted from it
+
+#### Scenario: The runner declares contract 8
+
+- **WHEN** the runner makes any call to ADAS, a snapshot under the caller's credential included
+- **THEN** the call carries `Adas-Contract-Version: 8`, and a response echoing `7` is classified incompatible
 
 ### Requirement: An incompatible ADAS stalls the runner instead of steering it
 
