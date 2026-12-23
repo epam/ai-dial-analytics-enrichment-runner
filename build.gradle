@@ -2,7 +2,7 @@ plugins {
     id 'java'
     id 'checkstyle'
     id 'io.freefair.lombok' version '9.5.0'
-    id 'org.springframework.boot' version '4.0.10'
+    id 'org.springframework.boot' version '4.0.11'
 }
 
 group = 'com.epam.aidial'
@@ -41,14 +41,14 @@ dependencies {
     // propagation, patched in 1.62.0; quadratic CPU in W3C tracestate parsing (CVE-2026-118259),
     // patched in 1.67.0.
     implementation platform('io.opentelemetry:opentelemetry-bom:1.67.0')
-    // Override the Boot-BOM-managed Jackson lines (2.21.8 and 3.1.8). Before 2.21.10 / 3.1.10, jackson-core
+    // Override the Boot-BOM-managed Jackson lines (2.21.9 and 3.1.9). Before 2.21.10 / 3.1.10, jackson-core
     // and jackson-databind allow CPU exhaustion through inefficient algorithmic complexity (CVE-2026-142546,
     // CVE-2026-142547) and unsafe deserialization of untrusted data (CVE-2026-142548, CVE-2026-150521). The
     // BOMs keep core, databind, annotations and the modules on one release. Gradle picks the highest version a
     // platform asks for, so once a Boot release manages these lines or newer, drop the pins.
     implementation platform('com.fasterxml.jackson:jackson-bom:2.21.10')
     implementation platform('tools.jackson:jackson-bom:3.1.10')
-    // JAXB arrives through Hibernate (jaxb-runtime); Boot 4.0.10 manages 4.0.9, which allows XML external entity
+    // JAXB arrives through Hibernate (jaxb-runtime); Boot 4.0.11 manages 4.0.9, which allows XML external entity
     // injection (CVE-2026-92877). The BOM moves jaxb-core, jaxb-runtime and txw2 together, and with them the
     // matching jakarta.xml.bind-api and istack-commons-runtime patch releases.
     implementation platform('org.glassfish.jaxb:jaxb-bom:4.0.10')
@@ -175,11 +175,12 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
     constraints {
-        // Tomcat needs no constraint here: the Boot 4.0.10 BOM already manages a patched line. Jackson and JAXB
-        // are overridden by the BOM platforms above.
-        // Boot 4.0.10 manages 42.7.14; 42.7.15 fixes the SQL injection, fail-open and NUL-byte handling issues.
-        implementation('org.postgresql:postgresql:42.7.15') {
-            because('CVE-2026-42198, CVE-2026-54291, CVE-2026-107314, CVE-2026-107315, CVE-2026-134841..CVE-2026-134848')
+        // Tomcat, Spring and the PostgreSQL driver need no constraint here: the Boot 4.0.11 BOM already manages
+        // patched lines. Jackson and JAXB are overridden by the BOM platforms above.
+        // Guava (transitive from the Cloud SQL connector): versions before 33.8.0 allow CPU exhaustion through
+        // inefficient algorithmic complexity.
+        implementation('com.google.guava:guava:33.8.0-jre') {
+            because('CVE-2026-118042')
         }
         // Conscrypt (transitive from the Cloud SQL connector's google-cloud-sql and grpc-alts): versions
         // before 2.10.0 validate certificates improperly.
