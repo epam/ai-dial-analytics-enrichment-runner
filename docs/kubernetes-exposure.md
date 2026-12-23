@@ -123,14 +123,16 @@ a bare path cannot tell which service owns it. The split, on the same noun:
 
 | Verb | Host | What it does |
 |---|---|---|
-| `POST /v1/pipelines`, `PATCH`/`DELETE /v1/pipelines/{name}` | ADAS (`adas.example.com`) | Registers and edits a pipeline of either kind. The registry lives there; the runner is a read-only consumer of it. |
-| `GET /v1/pipelines?kind=enrich&view=compiled` | ADAS | The runner's own sync feed. Not something an operator routes. |
+| `POST /v1/pipelines`, `PATCH`/`DELETE /v1/pipelines/{name}` | ADAS (`adas.example.com`) | Registers and edits a pipeline of any kind. The registry lives there; the runner is a read-only consumer of it. |
+| `GET /v1/pipelines?kind=enrich&view=compiled`, and the same with `kind=pull` | ADAS | The runner's own sync feeds. Not something an operator routes. |
 | `POST /v1/pipelines/{name}/preview`, `/refresh` | ADAS | Dry-runs and drives an `aggregate` pipeline. |
 | `POST /v1/pipelines/{name}/scan`, `/group-rows`, `/materialize`, `/rows`, `/trial-input` | ADAS | The enrichment data plane the runner calls. Not something an operator routes either. |
+| `POST /v1/pipelines/{name}/snapshot`, `/snapshot/preview` | ADAS | Where the runner posts a `pull` pipeline's document. Not something an operator routes. |
 | `GET /v1/pipelines/cache`, `/paused` | **this runner** | What this runner has synced, and what it has paused. |
 | `POST /v1/pipelines/{name}/resume`, `/backfill` | **this runner** | Operator control of this runner's execution: lifting a breaker pause early, and backfill. A pipeline is stopped and started in ADAS (`PATCH /v1/pipelines/{name}` `enabled`). |
 | `GET /v1/pipelines/{name}/groups`, `POST …/groups/{key}/requeue` | **this runner** | Group state this runner owns. |
 | `POST /v1/pipelines/{name}/try` | **this runner** | The dry run: calls a pipeline's model or application on a sampled row or group and returns what it answered, writing nothing. It reads its input through ADAS's `trial-input` as the caller, and each call counts towards the pipeline's daily spend. |
+| `POST /v1/pipelines/{name}/pull/run`, `/pull/try`, `/pull/approve` | **this runner** | A `pull` pipeline: run it now, dry-run it, approve a held change. The dry run and the approval call ADAS as the caller, and return ADAS's answer, which holds values of the source's records. |
 | `GET /v1/pipelines/{name}/runtime` | **this runner** | What one pipeline is doing right now: status, schedule, progress, queue, groups, spend and dead-letter counts. Not ADAS's `GET /v1/pipelines/{name}`, whose `state` carries ADAS's own positions. |
 
 **A dry run holds its request open for its model call.** `POST /v1/pipelines/{name}/try` answers when the call does:
@@ -159,7 +161,7 @@ spec:
     - host: runner.example.com
       http:
         paths:
-          - path: /v1/pipelines        # pipeline cache + breaker resume + group state + runtime view + backfill trigger + dry run
+          - path: /v1/pipelines        # pipeline cache + breaker resume + group state + runtime view + backfill trigger + dry run + pull run/try/approve
             pathType: Prefix
             backend: { service: { name: dial-analytics-enrichment-runner, port: { number: 80 } } }
           - path: /v1/backfills        # backfill run listing + status + pause/resume/cancel
@@ -216,6 +218,7 @@ source read and enrichment write goes through ADAS — so unlike ADAS there is n
 | DIAL Core `/v1/user/info` (`API_KEY_CORE_URL`) | 443 TCP | `oidc` mode with `API_KEY_ENABLED=true` (incl. the optional startup probe) |
 | Identity providers (JWKS / userinfo) | 443 TCP | `oidc` mode |
 | OTLP collector (`OTEL_EXPORTER_OTLP_ENDPOINT`) | 4318 TCP (`http`, the default) / 4317 TCP (`grpc`) | when any OTLP export toggle is on |
+| Each pull source (`pull.connections.<name>.base-url`) | the port in its URL | when a `pull` pipeline names the connection |
 | DNS | 53 UDP/TCP | always |
 
 ```yaml
@@ -246,11 +249,12 @@ spec:
 ```
 
 Tightening options: if DIAL Core runs in-cluster, replace the open 443 CIDR with a namespace/pod selector
-and keep 443 open only for the identity providers; drop the OTLP rule entirely when export is off.
+and keep 443 open only for the identity providers and external pull sources; drop the OTLP rule entirely when export is off.
 
 An egress policy that blocks ADAS is worth recognizing by its symptom: readiness never turns UP, because
 the readiness gate waits on the first successful pipeline sync. A policy that blocks DIAL Core instead leaves
-readiness healthy while every row and group work item retries and eventually dead-letters.
+readiness healthy while every row and group work item retries and eventually dead-letters. A policy that blocks a pull source
+fails that pipeline's runs with `source connection '<name>': could not connect`; add a rule for a source on another port.
 
 ## Verification
 

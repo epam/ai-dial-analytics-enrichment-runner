@@ -16,6 +16,7 @@ import com.epam.aidial.enrichment.observability.trace.LogExecution;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
 import com.epam.aidial.enrichment.persistence.PipelineCursorEntity;
 import com.epam.aidial.enrichment.persistence.PipelineCursorRepository;
+import com.epam.aidial.enrichment.pull.PullPipelineSync;
 import com.epam.aidial.enrichment.runtime.PipelineRunOutcome;
 import com.epam.aidial.enrichment.scan.BackpressureGate;
 import com.epam.aidial.enrichment.scan.PipelineScanTask;
@@ -113,6 +114,7 @@ public class PipelineSyncService {
     private final PipelinePauseRegistry pauseRegistry;
     private final PipelineActivity pipelineActivity;
     private final ScanPageLimits scanPageLimits;
+    private final PullPipelineSync pullPipelineSync;
 
     /** Last refused generation per pipeline name, so a persistent refusal is logged once, not every poll. */
     private final Map<String, Long> refusedGenerations = new HashMap<>();
@@ -186,6 +188,7 @@ public class PipelineSyncService {
         recordRecovery();
         lastRefusedContractReason = null;
         reconcile(pipelines);
+        pullPipelineSync.sync();
     }
 
     /** Logs a failed poll: the first with its stack, then every {@link #FAILURE_LOG_EVERY}th, the rest at DEBUG. */

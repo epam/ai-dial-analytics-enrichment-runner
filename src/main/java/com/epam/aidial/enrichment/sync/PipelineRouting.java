@@ -322,7 +322,7 @@ public final class PipelineRouting {
         return staleness == null || staleness.compareTo(idle) < 0 ? idle : staleness;
     }
 
-    private static boolean isRunnableCron(String cron) {
+    public static boolean isRunnableCron(String cron) {
         if (!CronExpression.isValidExpression(cron)) {
             return false;
         }

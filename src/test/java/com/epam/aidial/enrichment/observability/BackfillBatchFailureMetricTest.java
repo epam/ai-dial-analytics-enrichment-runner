@@ -4,6 +4,7 @@ import com.epam.aidial.enrichment.adas.AdasCompatibilityState;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
 import com.epam.aidial.enrichment.persistence.DlqItemRepository;
 import com.epam.aidial.enrichment.persistence.GroupStateRepository;
+import com.epam.aidial.enrichment.pull.PullPipelineCache;
 import com.epam.aidial.enrichment.scan.InflightCounter;
 import com.epam.aidial.enrichment.sync.PipelineCache;
 import io.micrometer.core.instrument.Counter;
@@ -19,7 +20,7 @@ import static org.mockito.Mockito.mock;
 class BackfillBatchFailureMetricTest {
 
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-    private final RunnerMetrics metrics = new RunnerMetrics(registry, mock(InflightCounter.class), new PipelineCache(),
+    private final RunnerMetrics metrics = new RunnerMetrics(registry, mock(InflightCounter.class), new PipelineCache(), new PullPipelineCache(),
             mock(DlqItemRepository.class), mock(GroupStateRepository.class),
             new PipelinePauseRegistry(Clock.systemUTC()), new AdasCompatibilityState());
 

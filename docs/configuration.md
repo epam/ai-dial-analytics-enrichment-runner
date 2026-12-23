@@ -218,7 +218,7 @@ whole; a group fetch needs the extra room. Raise the two together.
 | `ADAS_API_KEY`                    | `adas.api-key`                    | _(empty)_               | Yes      | DIAL `Api-Key` presented to ADAS. Supply from the deployment's secret store.                                                                    |
 | `ADAS_CONNECT_TIMEOUT_MS`         | `adas.connect-timeout-ms`         | `5000`                  | No       | HTTP connect timeout for ADAS calls.                                                                                                            |
 | `ADAS_READ_TIMEOUT_MS`            | `adas.read-timeout-ms`            | `180000`                | No       | HTTP read timeout for ADAS calls. Must stay above ADAS's `PIPELINE_BUDGET_TIMEOUT`; equal values let a refusal race a socket timeout.           |
-| `ADAS_PIPELINES_POLL_INTERVAL_MS` | `adas.pipelines.poll-interval-ms` | `30000`                 | No       | How often the runner polls `GET /v1/pipelines?kind=enrich&view=compiled` to refresh the pipeline cache and reconcile recurring tasks.            |
+| `ADAS_PIPELINES_POLL_INTERVAL_MS` | `adas.pipelines.poll-interval-ms` | `30000`                 | No       | How often the runner reads its `enrich` and `pull` pipelines from ADAS to refresh the pipeline caches and reconcile recurring tasks.             |
 | `ADAS_PIPELINES_INITIAL_DELAY_MS` | `adas.pipelines.initial-delay-ms` | `10000`                 | No       | Delay before the first sync. Readiness reports DOWN until that sync succeeds, so size a startup probe for this plus at least one poll interval. |
 
 ### DIAL Core
@@ -269,6 +269,80 @@ Row-lane model calls, response validation and write-back. Does not apply to the 
 | `WORKER_ROW_PARALLELISM` | `worker.row-parallelism` | `4`     | No       | Rows evaluated concurrently within one chunk; `1` is sequential.                                                                              |
 | `WORKER_MAX_ATTEMPTS`    | `worker.max-attempts`    | `5`     | No       | Consecutive chunk failures retried before the chunk is archived to the DLQ.                                                                   |
 | `WORKER_BACKOFF_BASE`    | `worker.backoff-base`    | `10s`   | No       | Base delay for exponential backoff with jitter between chunk retries.                                                                         |
+
+### Pull pipelines
+
+A `pull` pipeline fetches one JSON document from a REST source on its cron and posts it to ADAS, which compares it with a
+table and writes the changes. The runner holds the source's address and credential, as a named **connection**; the
+pipeline in ADAS names the connection and a path under it. How to declare such a pipeline, choose its times and read its
+outcomes is described in the ADAS guide `docs/pull-pipelines.md`; what the runner does is specified in
+[`pull-pipeline`](../openspec/specs/pull-pipeline/spec.md).
+
+| Variable                        | Property                              | Default   | Required | Description                                                                                                                                   |
+|---------------------------------|---------------------------------------|-----------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------|
+| `PULL_DIAL_CORE_BASE_URL`       | `pull.connections.dial-core.base-url` | _(empty)_ | No       | Base URL of DIAL Core for the connection `dial-core`. Empty means the connection does not exist. Does not fall back to `DIAL_BASE_URL`.       |
+| `PULL_DIAL_CORE_API_KEY`        | `pull.connections.dial-core.api-key`  | _(empty)_ | No       | Key sent to that connection; empty sends none. Never falls back to the ADAS or DIAL key. Supply from the deployment's secret store.           |
+| `PULL_MAX_RESPONSE_BYTES`       | `pull.max-response-bytes`             | `60MB`    | No       | Largest document accepted from a source. Keep it below ADAS's `PULL_MAX_REQUEST_BYTES`, which counts the few members around the document too. |
+| `PULL_MAX_CONCURRENT_DOCUMENTS` | `pull.max-concurrent-documents`       | `1`       | No       | Documents held in memory at once, over all pipelines, dry runs and approvals. A run that finds none free is tried again after 5 seconds.      |
+
+#### Connections
+
+`dial-core` is declared in `application.yml` and needs only its two variables. Any other connection comes from an external
+file (`SPRING_CONFIG_ADDITIONAL_LOCATION`), with its key read from the environment:
+
+```yaml
+pull:
+  connections:
+    price-list:
+      base-url: https://prices.example.com/api
+      api-key: ${PRICE_LIST_API_KEY}
+      api-key-header: X-Api-Key
+      request-timeout: 60s
+    "[fx_rates]":              # a name with an underscore needs the brackets
+      base-url: https://rates.example.com
+```
+
+| Property under `pull.connections.<name>` | Default   | Description                                                                                                                             |
+|------------------------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `base-url`                               | _(empty)_ | `http` or `https` URL without credentials, query or fragment. A pipeline's `source.path` is appended to it. Empty drops the connection. |
+| `api-key`                                | _(empty)_ | Key sent to the source; empty sends none.                                                                                               |
+| `api-key-header`                         | `Api-Key` | Header that carries the key.                                                                                                            |
+| `connect-timeout`                        | `5s`      | How long connecting may take.                                                                                                           |
+| `request-timeout`                        | `30s`     | How long the whole fetch may take, the body included.                                                                                   |
+
+A malformed connection stops the startup with a message naming the property. A pipeline whose connection is not configured
+is not scheduled: the runner logs a warning naming the connection and counts it in `runner.pipelines.unsupported`.
+Connections are read at startup, so adding one needs a restart.
+
+- **Allow the source in ADAS too.** A connection alone enables nothing: ADAS runs a pipeline only when its pair of
+  connection and path is in the `pull-sources` setting.
+- **Network access.** The pod must reach each source; see the egress table in
+  [`kubernetes-exposure.md`](kubernetes-exposure.md#egress-networkpolicy-optional-hardening).
+- **Memory.** Each document is held once, as the bytes received. Budget `PULL_MAX_RESPONSE_BYTES` ×
+  `PULL_MAX_CONCURRENT_DOCUMENTS` of heap for them on top of what scans and work items use.
+- **Cron.** Leave more time between runs than the pipeline's `confirm_after`: a run that is due while a second fetch is
+  waiting is skipped. Give pipelines with large documents different minutes.
+- **ADAS timeout.** Posting a document uses `ADAS_READ_TIMEOUT_MS`, but at least 60 seconds.
+
+#### Run, try and approve
+
+```bash
+# Run now instead of at the next cron time. 202; 409 when the pipeline is stopped, running or waiting for its second fetch.
+curl -s -X POST localhost:5100/v1/pipelines/$PIPELINE/pull/run
+
+# Dry run: fetches the document and returns ADAS's preview. Writes nothing. Works on a disabled pipeline.
+curl -s -X POST localhost:5100/v1/pipelines/$PIPELINE/pull/try -H "Api-Key: $CALLER_KEY"
+
+# Approve a held change, by the digest the dry run returned.
+curl -s -X POST localhost:5100/v1/pipelines/$PIPELINE/pull/approve -H "Api-Key: $CALLER_KEY" \
+  -H 'Content-Type: application/json' -d '{"digest":"sha256:..."}'
+```
+
+The dry run and the approval call ADAS with **the caller's** credential, never the runner's: the `Authorization` or
+`Api-Key` header of the request is passed on, and with neither, none is sent. The caller therefore needs the ADAS
+permissions these actions ask for, `REGISTRY_ADMIN` among them. The source is always called with the connection's own key.
+Both hold the request open for the fetch and ADAS's answer, so a proxy in front must allow `request-timeout` plus the ADAS
+timeout.
 
 ### Class-1 (SQL) materialize
 

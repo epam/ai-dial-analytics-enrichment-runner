@@ -1,7 +1,9 @@
 package com.epam.aidial.enrichment.configuration;
 
+import com.epam.aidial.enrichment.adas.AdasCompatibilityState;
 import com.epam.aidial.enrichment.adas.AdasContract;
 import com.epam.aidial.enrichment.adas.AdasContractInterceptor;
+import com.epam.aidial.enrichment.adas.AdasStreamingRequestFactory;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.context.annotation.Bean;
@@ -20,13 +22,15 @@ import java.time.Duration;
  * <p><b>One interceptor, so one place for the handshake.</b> All five {@code adas/*Client} classes inject this
  * bean, and the dry run's trial-input client the caller-credential twin below, which is why {@link AdasContractInterceptor} is registered here rather than in each of them: the
  * {@link AdasContract#HEADER} is then sent, and its echo verified, on every ADAS call the runner will ever
- * make — including from a client added after this was written.
+ * make — including from a client added after this was written. The one exception is the client that streams a source
+ * document, since an interceptor would buffer it: {@link AdasStreamingRequestFactory} applies the same handshake there.
  */
 @Configuration
 public class AdasClientConfiguration {
 
     public static final String ADAS_REST_CLIENT = "adasRestClient";
     public static final String ADAS_CALLER_REST_CLIENT = "adasCallerRestClient";
+    public static final String ADAS_SNAPSHOT_REST_CLIENT = "adasSnapshotRestClient";
     public static final String API_KEY_HEADER = "Api-Key";
 
     @Bean(ADAS_REST_CLIENT)
@@ -43,6 +47,23 @@ public class AdasClientConfiguration {
             builder = builder.defaultHeader(API_KEY_HEADER, properties.apiKey());
         }
         return builder.build();
+    }
+
+    /** A snapshot is answered only once ADAS has compared and written it, so a shorter read timeout does not apply to it. */
+    private static final Duration MIN_SNAPSHOT_TIMEOUT = Duration.ofSeconds(60);
+
+    /**
+     * The client that posts a {@code pull} pipeline's document. It streams the body and applies the same contract handshake
+     * without an interceptor, and carries no default credential: each call names its own.
+     */
+    @Bean(ADAS_SNAPSHOT_REST_CLIENT)
+    public RestClient adasSnapshotRestClient(AdasProperties properties, AdasCompatibilityState compatibilityState) {
+        Duration readTimeout = Duration.ofMillis(properties.readTimeoutMs());
+        return RestClient.builder()
+                .baseUrl(Strings.CS.removeEnd(properties.baseUrl(), "/"))
+                .requestFactory(new AdasStreamingRequestFactory(compatibilityState, Duration.ofMillis(properties.connectTimeoutMs()),
+                        readTimeout.compareTo(MIN_SNAPSHOT_TIMEOUT) < 0 ? MIN_SNAPSHOT_TIMEOUT : readTimeout))
+                .build();
     }
 
     /**

@@ -32,6 +32,8 @@ public class AdasTransportException extends ResourceAccessException {
 
     private static final Pattern PIPELINE_PATH = Pattern.compile("^/v1/pipelines/([^/]+)(/.*)?$");
 
+    private static final Pattern SNAPSHOT_PATH = Pattern.compile("^/v1/pipelines/[^/]+/snapshot(/preview)?$");
+
     /** How long the call waited before it failed. */
     private final long elapsedMs;
 
@@ -53,7 +55,11 @@ public class AdasTransportException extends ResourceAccessException {
                                             IOException cause) {
         String call = "ADAS " + method + " " + path + pipelineSuffix(path);
         String message;
-        if (cause instanceof SocketTimeoutException && elapsedMs >= readTimeoutMs) {
+        if (path != null && SNAPSHOT_PATH.matcher(path).matches()) {
+            // Nothing is retried here and no page size is involved; posting a snapshot again is always safe.
+            message = call + " got no answer after " + elapsedMs + "ms (" + CallTimingLog.describe(cause) + "). ADAS may still "
+                    + "complete it; the next run compares the source again";
+        } else if (cause instanceof SocketTimeoutException && elapsedMs >= readTimeoutMs) {
             // Decided by the time waited, not the exception text: the JDK uses one type for connect and read timeouts.
             message = call + " sent no response within " + elapsedMs + "ms (" + READ_TIMEOUT_PROPERTY + "="
                     + readTimeoutMs + "). ADAS may still complete the request; the work retries and a replayed write "

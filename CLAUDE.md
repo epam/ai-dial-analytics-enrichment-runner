@@ -7,9 +7,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 The **Analytics Enrichment Runner** — a standalone service that runs enrichment for DIAL Analytics.
 It incrementally scans ADAS (analytics-data-access-service) source tables via ADAS's pipeline-scoped
 endpoints and writes results back to ADAS-managed ClickHouse enrichment side-tables. Each pipeline runs in
-one of three lanes: **row × LLM** (one model call per row), **group × LLM** (one call per group key, fired
-by a readiness sweep over runner-owned group state), and **row × SQL / Class-1** (no model call at all —
-ADAS materializes the derivation set-based inside ClickHouse). The runner holds **no definitions and no
+one of four lanes: **row × LLM** (one model call per row), **group × LLM** (one call per group key, fired
+by a readiness sweep over runner-owned group state), **row × SQL / Class-1** (no model call at all —
+ADAS materializes the derivation set-based inside ClickHouse), and **pull** (no scan and no model: the runner
+fetches one JSON document from a configured REST source and posts it to ADAS, which writes what changed). The runner holds **no definitions and no
 ClickHouse connection**: it syncs enabled pipelines from the ADAS control-plane and owns only its own
 PostgreSQL runtime state (db-scheduler job queue, scan cursors, group state, DLQ, spend counters).
 Correctness is **at-least-once execution / exactly-once effect** (duplicate writes collapse on the

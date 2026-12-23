@@ -323,6 +323,9 @@ class AdasContractIntegrationTest {
 
     private void stubPipelines(String pipelineObjects) {
         ADAS.stubFor(get(urlPathEqualTo("/v1/pipelines"))
+                .withQueryParam("kind", equalTo("pull"))
+                .willReturn(okJson("{\"pipelines\":[]}")));
+        ADAS.stubFor(get(urlPathEqualTo("/v1/pipelines"))
                 .withQueryParam("kind", equalTo("enrich"))
                 .withQueryParam("enabled", absent())
                 .withQueryParam("view", equalTo("compiled"))

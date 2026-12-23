@@ -2,6 +2,7 @@ package com.epam.aidial.enrichment.web.dto.admin;
 
 import com.epam.aidial.enrichment.adas.dto.TriggerKind;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * A lean view of one cached pipeline for ops introspection.
@@ -17,6 +18,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  */
 public record PipelineCacheEntryDto(
         String name,
+        @Schema(allowableValues = {"enrich", "pull"})
+        String kind,
         @JsonProperty("trigger_kind") TriggerKind triggerKind,
         boolean enabled,
         long generation) {

@@ -32,4 +32,14 @@ public class AdasMalformedResponseException extends RuntimeException {
         return new AdasMalformedResponseException("ADAS returned a " + what + " that is not valid JSON of the "
                 + "documented shape (" + cause.getClass().getSimpleName() + where + ")");
     }
+
+    /** A response with no body where one is documented. */
+    public static AdasMalformedResponseException empty(String what) {
+        return new AdasMalformedResponseException("ADAS returned an empty " + what);
+    }
+
+    /** A response that parses but lacks what it is documented to say, named by {@code problem}. */
+    public static AdasMalformedResponseException incomplete(String what, String problem) {
+        return new AdasMalformedResponseException("ADAS returned a " + what + " " + problem);
+    }
 }

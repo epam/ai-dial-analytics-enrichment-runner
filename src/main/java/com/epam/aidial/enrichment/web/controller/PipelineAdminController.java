@@ -3,6 +3,7 @@ package com.epam.aidial.enrichment.web.controller;
 import com.epam.aidial.enrichment.exception.PipelineNotPausedException;
 import com.epam.aidial.enrichment.observability.OperatorActionLog;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
+import com.epam.aidial.enrichment.pull.PullPipelineCache;
 import com.epam.aidial.enrichment.sync.PipelineCache;
 import com.epam.aidial.enrichment.web.dto.admin.PausedPipelineDto;
 import com.epam.aidial.enrichment.web.dto.admin.PausedPipelinesResponse;
@@ -33,11 +34,12 @@ public class PipelineAdminController {
 
     private final PipelinePauseRegistry pauseRegistry;
     private final PipelineCache pipelineCache;
+    private final PullPipelineCache pullPipelineCache;
     private final PipelineCacheMapper pipelineCacheMapper;
 
     @GetMapping("/cache")
     public PipelineCacheResponse cache() {
-        return pipelineCacheMapper.toResponse(pipelineCache.getAll());
+        return pipelineCacheMapper.toResponse(pipelineCache.getAll(), pullPipelineCache.getAll());
     }
 
     /**
