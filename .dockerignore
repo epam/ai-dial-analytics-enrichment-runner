@@ -56,4 +56,3 @@ docs/
 *.md
 .ort.yml
 trivy.yaml
-.trivyignore
