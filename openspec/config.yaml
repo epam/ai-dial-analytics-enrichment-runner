@@ -11,8 +11,10 @@ context: |
   endpoints, calls DIAL Core LLMs to derive per-row labels, and writes results back to ADAS-managed
   ClickHouse enrichment side-tables. The runner holds NO definitions and NO ClickHouse connection —
   pipeline definitions live in the ADAS control-plane; the runner syncs the enabled pipelines
-  of kind `enrich` and owns only its own PostgreSQL runtime state (db-scheduler job queue, scan cursors,
+  of kinds `enrich` and `pull` and owns only its own PostgreSQL runtime state (db-scheduler job queue, scan cursors,
   DLQ, spend counters).
+  A `pull` pipeline has no scan and no model call: the runner fetches one JSON document from a configured REST
+  source and posts it to ADAS, which compares it with a table and writes the changes.
   Correctness model: at-least-once execution, exactly-once EFFECT (duplicate writes collapse on the
   enrichment table's ReplacingMergeTree grain key read with final=1).
 
@@ -40,7 +42,7 @@ context: |
     why its @ConfigurationProperties holders and @Configuration classes live here rather than in
     configuration/. Keep new security code in this package and keep the names aligned with ADAS.
   - service/ — business logic; sync/, scan/, worker/, dial/, adas/, dlq/, spend/, backfill/ as the
-    feature areas land. exception/ — custom exceptions.
+    feature areas land; pull/ — the `pull` lane, with its own cache, tasks and clients. exception/ — custom exceptions.
 
   ## API & error conventions
   - Functional endpoints under /v1; operational under /actuator/*. Responses are objects, not bare
@@ -66,15 +68,16 @@ context: |
   db-scheduler instance ids, so `a#b` and `a` would otherwise share a prefix.
   CONTRACT VERSION: every ADAS call carries the `Adas-Contract-Version` request header naming
   `AdasContract.VERSION`, and every ADAS response MUST carry the same value back. Set and verified in ONE
-  place — `AdasContractInterceptor` on the single shared `RestClient` — so a client added later cannot omit
-  it. Echo absent -> ADAS predates the contract; echo different -> ADAS is on the other side of a bump;
+  place — `AdasContractHandshake`, used by `AdasContractInterceptor` on the shared `RestClient` and by
+  `AdasStreamingRequestFactory` on the client that posts documents, which must not buffer its body — so a client
+  added later cannot omit it. The version is 8 since ADAS added the `pull` kind. Echo absent -> ADAS predates the contract; echo different -> ADAS is on the other side of a bump;
   both are `incompatible`, and the runner then keeps its cache and tasks, does not reconcile, does not mark
   the sync succeeded, makes no model call and attempts no write-back (work items are HELD, not failed).
   A code constant, never configuration — same reason as `view=compiled`: the only wrong setting disables
   every pipeline at once, silently. Raising it ships in the same window as ADAS's `RunnerContract.VERSION`.
   SCOPE: ADAS sets the echo on every response under `/v1/pipelines`, ahead of its security chain (so a 401
-  or 503 carries it and stays an ordinary failure). All five of the runner's call sites lie under that
-  prefix; a sixth added elsewhere would receive NO echo and read as a skew, so adding one is a change to
+  or 503 carries it and stays an ordinary failure). All of the runner's call sites lie under that
+  prefix; one added elsewhere would receive NO echo and read as a skew, so adding one is a change to
   BOTH halves of the contract.
   - Pipeline sync: GET /v1/pipelines?kind=enrich&view=compiled[&updated_since] -> the
     ENVELOPE {"pipelines":[...]}, not a bare array (NO ETag/304); client-side `generation` diff drives
@@ -82,7 +85,7 @@ context: |
     `aggregate` pipelines ADAS runs itself. `view=compiled` is MANDATORY: the default is view=source, the
     authored declaration, which carries no derived response_schema, no grain_key, no version_column, no
     resolved outputs and no resolved inputs — a different, cheaper object, not a degraded feed, in which
-    every pipeline is unrunnable. The DTO is one flat shape for both kinds, with the trigger NESTED:
+    every pipeline is unrunnable. The DTO is one flat shape for `enrich` and `aggregate`, with the trigger NESTED:
     trigger{kind(schedule|group), cron, group_by,
     ready_when{signal,idle,max_staleness,cost_ceiling}, member_select}; plus version_column, grain_key,
     a derived top-level response_schema, and the authored `transform`{type(llm|sql), preset, model, params,
@@ -99,6 +102,12 @@ context: |
     retired second vocabulary — input_bindings, output_bindings, cadence, scan_every, batch_scan_limit,
     batch_chunk, sampling, a top-level rate_rpm or vars, input_vars and output_vars — is gone from every
     response and is not modelled here.
+  - Pull: GET /v1/pipelines?kind=pull&view=compiled -> the same envelope, read after the enrich feed; a failure of it
+    changes nothing for enrich pipelines. POST /v1/pipelines/{name}/snapshot {generation, confirm_digest?,
+    approve_held?, document} -> {outcome(unchanged|pending|applied|mismatched|held), digest, confirm_after_seconds?,
+    counts, held_by?}; POST /v1/pipelines/{name}/snapshot/preview {generation, document} for the dry run. `document` is the
+    source's bytes, never parsed into a tree or re-serialized, and never logged or stored. The dry run and the approval
+    carry the CALLER's credential; a scheduled run carries the runner's and never sends approve_held.
   - Scan: POST /v1/pipelines/{name}/scan {cursor?,limit,from?,to?} -> {rows[], next_cursor, has_more,
     lag_seconds?}. Cursor is opaque/ADAS-owned; store verbatim. For a group pipeline the same page also
     carries group_by and the input's version column (by its physical name, per the pipeline's
@@ -145,7 +154,7 @@ context: |
     call = one row.
   - row x sql (Class-1): no model call; ADAS materializes the derivation set-based via
     POST /v1/pipelines/{name}/materialize and the runner only drives cadence, window and cursor.
-  Backfill covers all three lanes and may be bounded to a [from, to] version window.
+  Backfill covers the three enrichment lanes (never `pull`) and may be bounded to a [from, to] version window.
   Presets chat_completion and dial_app_route; single active replica.
 
   ## Sensitive-data posture

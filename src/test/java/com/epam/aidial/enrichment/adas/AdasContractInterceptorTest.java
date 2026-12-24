@@ -197,17 +197,17 @@ class AdasContractInterceptorTest {
     }
 
     /**
-     * Pinned as a literal, not as {@link AdasContract#VERSION_VALUE}: the far side's constant is {@code 7} since
-     * ADAS added {@code trial-input}, and a test reading the constant back would pass whatever it said.
+     * Pinned as a literal, not as {@link AdasContract#VERSION_VALUE}: the far side's constant is {@code 8} since
+     * ADAS added the {@code pull} kind, and a test reading the constant back would pass whatever it said.
      */
     @Test
-    void everyCallDeclaresContractVersionSeven() {
+    void everyCallDeclaresContractVersionEight() {
         ADAS.stubFor(post(urlPathEqualTo(ROWS_PATH)).willReturn(okJson("{\"inserted\":1}")));
 
         postRows();
 
-        assertThat(AdasContract.VERSION).isEqualTo(7);
-        ADAS.verify(postRequestedFor(urlPathEqualTo(ROWS_PATH)).withHeader(AdasContract.HEADER, equalTo("7")));
+        assertThat(AdasContract.VERSION).isEqualTo(8);
+        ADAS.verify(postRequestedFor(urlPathEqualTo(ROWS_PATH)).withHeader(AdasContract.HEADER, equalTo("8")));
         assertThat(compatibilityState.isCompatible()).isTrue();
     }
 

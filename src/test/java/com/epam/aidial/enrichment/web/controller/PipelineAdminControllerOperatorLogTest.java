@@ -2,6 +2,7 @@ package com.epam.aidial.enrichment.web.controller;
 
 import com.epam.aidial.enrichment.exception.PipelineNotPausedException;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
+import com.epam.aidial.enrichment.pull.PullPipelineCache;
 import com.epam.aidial.enrichment.support.CapturingAppender;
 import com.epam.aidial.enrichment.sync.PipelineCache;
 import com.epam.aidial.enrichment.web.mapper.PipelineCacheMapper;
@@ -26,7 +27,7 @@ class PipelineAdminControllerOperatorLogTest {
 
     private final PipelinePauseRegistry pauseRegistry = mock(PipelinePauseRegistry.class);
     private final PipelineAdminController controller = new PipelineAdminController(pauseRegistry,
-            mock(PipelineCache.class), mock(PipelineCacheMapper.class));
+            mock(PipelineCache.class), mock(PullPipelineCache.class), mock(PipelineCacheMapper.class));
     private CapturingAppender appender;
 
     @BeforeEach

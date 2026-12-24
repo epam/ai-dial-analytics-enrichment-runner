@@ -12,11 +12,12 @@ import io.swagger.v3.oas.annotations.media.Schema;
 @Schema(description = "A pipeline's runtime view; sections that do not apply to its lane are absent")
 public record PipelineRuntimeDto(
         @JsonProperty("pipeline_name") String pipelineName,
-        @Schema(allowableValues = {"row", "group", "class1"})
+        @Schema(allowableValues = {"row", "group", "class1", "pull"})
         String lane,
         long generation,
         RuntimeStatusDto status,
         RuntimeScheduleDto schedule,
+        @Schema(description = "Every lane but pull")
         RuntimeProgressDto progress,
         @Schema(description = "Row and group lanes only")
         RuntimeQueueDto queue,
@@ -25,5 +26,7 @@ public record PipelineRuntimeDto(
         @Schema(description = "Row and group lanes only")
         @JsonProperty("spend_today") RuntimeSpendDto spendToday,
         @Schema(description = "Row and group lanes only: the live lane's dead letters")
-        RuntimeFailuresDto failures) {
+        RuntimeFailuresDto failures,
+        @Schema(description = "Pull lane only")
+        RuntimePullDto pull) {
 }

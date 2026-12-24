@@ -56,11 +56,16 @@ public final class WorkHold {
         if (!HeldWorkException.isHeld(cause)) {
             return false;
         }
+        hold(complete, operations, DELAY);
+        HELD_LOG.held(what, cause == null ? "unknown cause" : cause.getMessage());
+        return true;
+    }
+
+    /** Reschedules the item after {@code delay} with its failure count reset, whatever the cause; logs nothing. */
+    public static <T> void hold(ExecutionComplete complete, ExecutionOperations<T> operations, Duration delay) {
         Instant timeDone = complete.getTimeDone();
         ExecutionComplete held = ExecutionComplete.success(complete.getExecution(),
                 timeDone.minus(complete.getDuration()), timeDone);
-        operations.reschedule(held, Instant.now().plus(DELAY));
-        HELD_LOG.held(what, cause == null ? "unknown cause" : cause.getMessage());
-        return true;
+        operations.reschedule(held, Instant.now().plus(delay));
     }
 }

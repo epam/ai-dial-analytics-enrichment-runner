@@ -5,6 +5,7 @@ import com.epam.aidial.enrichment.adas.dto.TransformPreset;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
 import com.epam.aidial.enrichment.persistence.DlqItemRepository;
 import com.epam.aidial.enrichment.persistence.GroupStateRepository;
+import com.epam.aidial.enrichment.pull.PullPipelineCache;
 import com.epam.aidial.enrichment.scan.InflightCounter;
 import com.epam.aidial.enrichment.scan.LagSignal;
 import com.epam.aidial.enrichment.sync.PipelineCache;
@@ -23,6 +24,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -131,6 +133,7 @@ public class RunnerMetrics {
     // recorded, and a flat key would leave it scanning the map for a prefix.
     private final Map<String, Map<SkipReason, Counter>> skippedRows = new ConcurrentHashMap<>();
     private final Map<String, Map<RefusalReason, Counter>> refusedPages = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, Counter>> pullRuns = new ConcurrentHashMap<>();
 
     // Refreshed off the scrape path so a Prometheus scrape never triggers a count(*) over dlq_item.
     private volatile double dlqSize;
@@ -142,6 +145,10 @@ public class RunnerMetrics {
      */
     @Setter
     private volatile int unsupportedPipelines;
+
+    /** The same count for {@code pull} pipelines, which are synced on their own; the gauge reports the sum. */
+    @Setter
+    private volatile int unsupportedPullPipelines;
 
     /**
      * How many groups the latest readiness sweep declined on their pipeline's daily cost ceiling. Published by each
@@ -158,7 +165,7 @@ public class RunnerMetrics {
     private final Map<String, Long> queueDepths = new ConcurrentHashMap<>();
 
     public RunnerMetrics(MeterRegistry registry, InflightCounter inflightCounter,
-                         PipelineCache pipelineCache, DlqItemRepository dlqItemRepository,
+                         PipelineCache pipelineCache, PullPipelineCache pullPipelineCache, DlqItemRepository dlqItemRepository,
                          GroupStateRepository groupStateRepository, PipelinePauseRegistry pauseRegistry,
                          AdasCompatibilityState compatibilityState) {
         this.registry = registry;
@@ -167,10 +174,10 @@ public class RunnerMetrics {
         this.groupStateRepository = groupStateRepository;
 
         // Every cached pipeline, active and stopped alike; the stopped ones are also counted on their own below.
-        Gauge.builder("runner.pipelines.cached", pipelineCache, PipelineCache::size).register(registry);
+        Gauge.builder("runner.pipelines.cached", pipelineCache, cache -> cache.size() + pullPipelineCache.size()).register(registry);
         // Stopped in ADAS, the pipeline's single run control: a legitimate steady state, so a count to read rather
         // than an alert condition.
-        Gauge.builder("runner.pipelines.stopped", pipelineCache, PipelineCache::stoppedCount).register(registry);
+        Gauge.builder("runner.pipelines.stopped", pipelineCache, cache -> cache.stoppedCount() + pullPipelineCache.stoppedCount()).register(registry);
         // A pipeline the DLQ breaker auto-paused stops enqueueing and says so in one log line, which is not a
         // signal anything watches. The gauge is what makes the pause outlive the line it was logged on: it
         // stays up until the pause lifts, which is exactly the condition worth alerting on.
@@ -188,7 +195,7 @@ public class RunnerMetrics {
                     .tag("task", taskName)
                     .register(registry);
         }
-        Gauge.builder("runner.pipelines.unsupported", this, m -> m.unsupportedPipelines).register(registry);
+        Gauge.builder("runner.pipelines.unsupported", this, m -> m.unsupportedPipelines + m.unsupportedPullPipelines).register(registry);
         // Registered at startup, and untagged. At startup because a version skew's only other symptoms are
         // absences — the sync is not failing, the DLQ is empty, no tick-failure counter moves and scan lag
         // falls to zero rather than rising — so the series has to exist before the first skew for an alert to
@@ -556,6 +563,26 @@ public class RunnerMetrics {
         removeAll(skippedRows.remove(pipelineName));
         removeAll(refusedPages.remove(pipelineName));
         removeAll(oversizePages.remove(pipelineName));
+    }
+
+    /**
+     * Counts one scheduled run of a {@code pull} pipeline by how it ended: ADAS's outcome, or the reason it got none.
+     * Both tags are bounded, the results by {@code PullExecutor}.
+     */
+    public void recordPullRun(String pipelineName, String result) {
+        pullRuns.computeIfAbsent(pipelineName, name -> new ConcurrentHashMap<>())
+                .computeIfAbsent(result, value -> Counter.builder("runner.pull.runs")
+                        .tag("pipeline", pipelineName).tag("result", value).register(registry))
+                .increment();
+    }
+
+    /** Drops the series of every {@code pull} pipeline not in {@code pipelineNames}, the synced set. */
+    public void retainPullPipelines(Set<String> pipelineNames) {
+        for (String pipelineName : pullRuns.keySet()) {
+            if (!pipelineNames.contains(pipelineName)) {
+                removeAll(pullRuns.remove(pipelineName));
+            }
+        }
     }
 
     private void removeAll(Map<?, Counter> counters) {

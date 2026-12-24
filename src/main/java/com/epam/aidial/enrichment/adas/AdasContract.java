@@ -59,8 +59,12 @@ public final class AdasContract {
      * <p><b>7 since ADAS added {@code POST /v1/pipelines/{name}/trial-input}</b>, the read the dry run is built on.
      * A build speaking 7 against an ADAS on 6 would meet an unmapped-path 404 it could not tell from an unknown
      * pipeline; the bump refuses the pair as a whole instead.
+     *
+     * <p><b>8 since ADAS added the {@code pull} pipeline kind</b>, with the feed {@code kind=pull&view=compiled} and the
+     * endpoints {@code …/snapshot} and {@code …/snapshot/preview}. A build speaking 7 would never run such a pipeline, with
+     * nothing to say so, and an ADAS on 7 has no endpoint to post to; the bump refuses the pair as a whole instead.
      */
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
 
     /** {@link #VERSION} on the wire, resolved once so the header value and the comparison cannot disagree. */
     public static final String VERSION_VALUE = Integer.toString(VERSION);

@@ -4,7 +4,9 @@
 The operational surface: the metrics an operator reads to tell working from stuck, the readiness gate, the
 introspection endpoints for cached pipelines and group state, the per-group override, and the logging contract
 — including what must never be logged.
+
 ## Requirements
+
 ### Requirement: Runner metrics exposed via Prometheus
 
 The runner SHALL expose its own operational metrics on the Prometheus scrape endpoint, covering every lane it
@@ -101,8 +103,8 @@ readiness contributor SHALL report DOWN until the first successful sync.
 ### Requirement: Pipeline-cache introspection
 
 The runner SHALL expose a read-only endpoint listing the pipelines it currently has cached, with each pipeline's
-name, trigger kind, enabled flag, and generation. A stopped pipeline is cached, so it SHALL be listed with
-`enabled: false`; a pipeline the runner refused or ADAS no longer serves is not cached and is not listed. The
+name, kind (`enrich` or `pull`), trigger kind, enabled flag, and generation. A stopped pipeline is cached, so it
+SHALL be listed with `enabled: false`; a pipeline the runner refused or ADAS no longer serves is not cached and is not listed. The
 entry carries **one** identifier: the name is the pipeline's identity in the ADAS registry, in this runner's
 state tables and in its work-item ids alike, so there is no second id to report.
 
@@ -129,6 +131,12 @@ superseded.
 - **GIVEN** a pipeline is present in the runner's cache
 - **WHEN** `GET /v1/pipelines/cache` is requested
 - **THEN** the response lists that pipeline with its name, trigger kind, and generation
+
+#### Scenario: A pull pipeline is listed with its kind
+
+- **GIVEN** one synced `enrich` pipeline and one synced `pull` pipeline
+- **WHEN** `GET /v1/pipelines/cache` is requested
+- **THEN** the response lists both, with `kind` `enrich` and `pull` respectively
 
 #### Scenario: A stopped pipeline is listed as stopped
 
@@ -398,9 +406,10 @@ a DOWN-capable contributor into a pod taken out of service or restarted.
 ### Requirement: Operator actions are logged with the acting principal
 
 The runner SHALL log at INFO every operator action that changes what it does: lifting a breaker pause early,
-backfill start, pause, resume and cancel, and DLQ requeue. Each line SHALL name the action, the pipeline, the
-affected run or item where there is one, and the acting principal. When no principal exists (`SECURITY_MODE=none`)
-the line SHALL carry `principal=-` rather than omitting the field. The line SHALL NOT carry a request body.
+backfill start, pause, resume and cancel, DLQ requeue, and a `pull` pipeline's run now and approval. Each line SHALL
+name the action, the pipeline, the affected run or item where there is one, and the acting principal. When no principal exists (`SECURITY_MODE=none`)
+the line SHALL carry `principal=-` rather than omitting the field. The line SHALL NOT carry a
+request body, nor the digest of an approved change.
 
 An operator decision and a machine decision call for opposite responses (see the paused-pipeline requirement), and
 a log-only reader can distinguish them only if the decision announces who took it.
@@ -410,6 +419,12 @@ a log-only reader can distinguish them only if the decision announces who took i
 - **GIVEN** an authenticated operator and a pipeline the breaker has paused
 - **WHEN** they lift the pause through the admin endpoint
 - **THEN** one INFO line names the action, the pipeline and the operator's principal
+
+#### Scenario: An approval names who approved
+
+- **GIVEN** an authenticated operator
+- **WHEN** they approve a held change of a `pull` pipeline and ADAS answers `applied`
+- **THEN** one INFO line names the action, the pipeline, the outcome and the operator's principal, without the digest
 
 #### Scenario: An unauthenticated deployment still logs the action
 
@@ -445,10 +460,11 @@ heartbeat instead (see the `observability` capability).
 ### Requirement: Per-pipeline runtime view across all lanes
 
 The runner SHALL serve `GET /v1/pipelines/{name}/runtime`, a read-only view of what one cached pipeline is doing
-right now, in a single shape for the row, group and Class-1 lanes.
+right now, in a single shape for the row, group, Class-1 and `pull` lanes.
 
-The response SHALL always carry the following, for every lane:
-- `pipeline_name`, `generation`, and `lane` (`row`, `group` or `class1`, spelled as the status heartbeat spells it);
+The response SHALL always carry the following, for every lane, `progress` excepted for `pull`:
+- `pipeline_name`, `generation`, and `lane` (`row`, `group`, `class1` or `pull`, spelled as
+  the status heartbeat spells the lanes it reports);
 - `status`: `state`, one of `stopped`, `active`, `paused`, `held`, `over_budget` or `backpressured`. `stopped` means
   the pipeline is disabled in ADAS. For a pause, it also carries the pause's `origin` (always `breaker`), `reason`,
   `since` and, for an expiring pause, `resumes_at`;
@@ -471,6 +487,12 @@ For the row and group lanes, the response SHALL also carry:
 For the group lane only, the response SHALL also carry `groups`: `pending`, `ready`, `waiting_idle` and
 `ceiling_blocked`.
 
+For the `pull` lane, the response SHALL carry `pull` instead of `progress`: `last_outcome`, `last_outcome_at`, `counts` and,
+for a held run, `held_by`, all of the last run ADAS answered, and `confirm_at` while a second fetch waits. `confirm_at` SHALL
+come from durable state and the others from process memory, so a restart omits them until the next run. `schedule` SHALL
+carry no `last_scan_at`, and its `last_error` SHALL cover second fetches too. A `pull` pipeline's `state` is only ever `stopped`,
+`held` or `active`; `held` there means an incompatible ADAS, as for every lane, and not a change held by a guard.
+
 A section that does not apply to the pipeline's lane SHALL be omitted rather than filled with zeros. A field that
 applies but that the runner does not currently know SHALL be omitted rather than estimated, as the runner omits
 every null property. Since the section's presence already says it applies, a field missing from a present section
@@ -482,7 +504,7 @@ at one instant:
 - Precedence is stopped, then paused, then held, then over_budget, then backpressured, then active. Stopped comes
   first because it is the one state a user chose: a stopped pipeline that the breaker also paused runs nothing
   whatever the breaker decides, and the pause is still listed by the paused-pipeline listing.
-- A Class-1 pipeline is never over_budget or backpressured.
+- A Class-1 or `pull` pipeline is never over_budget or backpressured.
 
 The view SHALL NOT report the heartbeat's stall flag. Stalled is a heuristic, and the view reports state, not a
 health verdict.
@@ -503,7 +525,8 @@ depend on it, and SHALL NOT fail the read. Such a declaration already fails the 
 and the view is what an operator opens to find out why.
 
 A cache that has never synced SHALL be answered with the existing 503 `pipeline_cache_cold`, before any lookup. A
-pipeline that is not in a synced cache SHALL be answered with 404 `not_found`. A stopped pipeline is cached, so
+name in no cache SHALL be answered with the same 503 while the `pull` feed has not been read in this process, because it
+may be a `pull` pipeline, and with 404 `not_found` once both feeds have been read. A stopped pipeline is cached, so
 it SHALL be answered with 200 and its full view, its persisted progress and queue included: a stop keeps that
 state, and the view is where an operator checks what a restart will continue from.
 
@@ -527,6 +550,19 @@ state, and the view is where an operator checks what a restart will continue fro
 - **WHEN** its runtime view is read
 - **THEN** `schedule.consecutive_failures` is 2 and `schedule.last_error` names the failure
 - **AND** `queue`, `spend_today`, `failures` and `groups` are absent
+
+#### Scenario: A pull pipeline reports its waiting second fetch
+
+- **GIVEN** a `pull` pipeline whose last run was `pending`
+- **WHEN** its runtime view is read
+- **THEN** `pull.last_outcome` is `pending`, `pull.confirm_at` is when the second fetch is due, and no digest is shown
+- **AND** `progress`, `queue`, `spend_today`, `failures` and `groups` are absent
+
+#### Scenario: A held change is reported with its guard
+
+- **GIVEN** a `pull` pipeline whose last run was held by `max_closed_percent`
+- **WHEN** its runtime view is read
+- **THEN** `status.state` is `active`, `pull.last_outcome` is `held` and `pull.held_by` names the guard
 
 #### Scenario: A successful fire clears the last error
 
@@ -573,7 +609,7 @@ state, and the view is where an operator checks what a restart will continue fro
 
 #### Scenario: An uncached pipeline is not found
 
-- **WHEN** the runtime view of a pipeline absent from a synced cache is read
+- **WHEN** the runtime view of a pipeline absent from both synced caches is read
 - **THEN** the response is 404 with error code `not_found`
 
 #### Scenario: A cold cache is not reported as a missing pipeline
@@ -676,4 +712,3 @@ two endpoints that report it.
 - **WHEN** `GET /v1/pipelines/paused` is requested
 - **THEN** its entry carries `pipeline_name`, `origin` `breaker`, `reason`, `since` and `resumes_at`
 - **AND** it carries no `pipelineName` or `resumesAt` property
-
