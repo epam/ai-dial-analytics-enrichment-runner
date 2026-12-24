@@ -1,6 +1,5 @@
 package com.epam.aidial.enrichment.pull;
 
-import com.epam.aidial.enrichment.adas.AdasCompatibilityState;
 import com.epam.aidial.enrichment.adas.AdasSnapshotClient;
 import com.epam.aidial.enrichment.adas.AdasWorkGate;
 import com.epam.aidial.enrichment.adas.dto.PullPipelineDto;
@@ -11,7 +10,6 @@ import com.epam.aidial.enrichment.exception.AdasSnapshotRefusedException;
 import com.epam.aidial.enrichment.exception.ErrorMessages;
 import com.epam.aidial.enrichment.exception.LogSafe;
 import com.epam.aidial.enrichment.exception.PipelineCacheColdException;
-import com.epam.aidial.enrichment.exception.PullBusyException;
 import com.epam.aidial.enrichment.exception.PullSourceException;
 import com.epam.aidial.enrichment.observability.RunnerMetrics;
 import com.epam.aidial.enrichment.observability.RunnerTracer;
@@ -56,7 +54,6 @@ public class PullExecutor {
     private final PullDocumentSlots slots;
     private final PullSourceClient sourceClient;
     private final AdasSnapshotClient snapshotClient;
-    private final AdasCompatibilityState compatibilityState;
     private final AdasWorkGate workGate;
     private final PullConfirmTask confirmTask;
     private final PullRunState runState;
@@ -65,18 +62,21 @@ public class PullExecutor {
     private final Scheduler scheduler;
     private final Clock clock;
 
-    /** One cron fire, or a run an operator asked for. */
+    /**
+     * One cron fire, or a run an operator asked for. A condition the runner is waiting out is thrown as held, as for the
+     * second fetch: a run that came due while the runner was down fires before the feed is read, and skipping it would
+     * lose a whole cron interval.
+     */
     public void run(String pipelineName) {
+        String what = "the run of pull pipeline " + pipelineName;
+        requireFeedRead(what);
         PullPipelineDto pipeline = cache.get(pipelineName);
-        if (!cache.isPopulated()) {
-            skip(pipelineName, "the pull feed has not been read yet");
-        } else if (pipeline == null || !pipeline.enabled()) {
+        if (pipeline == null || !pipeline.enabled()) {
             skip(pipelineName, "the pipeline is no longer enabled");
-        } else if (!compatibilityState.isCompatible()) {
-            skip(pipelineName, "ADAS is incompatible with this build's contract");
         } else if (scheduler.getScheduledExecution(TaskInstanceId.of(PullConfirmTask.TASK_NAME, pipelineName)).isPresent()) {
             skip(pipelineName, "a second fetch is waiting");
         } else {
+            workGate.requireCompatible(what);
             exchange(pipeline, null);
         }
     }
@@ -88,9 +88,7 @@ public class PullExecutor {
     public void confirm(PullConfirmation confirmation) {
         String pipelineName = confirmation.getPipelineName();
         String what = "the second fetch of pull pipeline " + pipelineName;
-        if (!cache.isPopulated()) {
-            throw new PipelineCacheColdException(what);
-        }
+        requireFeedRead(what);
         PullPipelineDto pipeline = cache.get(pipelineName);
         if (!confirmation.isFor(pipeline)) {
             skip(pipelineName, "the declaration changed while the second fetch waited");
@@ -100,19 +98,24 @@ public class PullExecutor {
         exchange(pipeline, confirmation.getDigest());
     }
 
+    private void requireFeedRead(String what) {
+        if (!cache.isPopulated()) {
+            throw new PipelineCacheColdException(what);
+        }
+    }
+
     private void exchange(PullPipelineDto pipeline, String confirmDigest) {
         String name = pipeline.name();
         String stage = confirmDigest == null ? "first fetch" : "second fetch";
         try (WorkerMdc.Scope ignored = WorkerMdc.scope()
                 .put(WorkerMdc.PIPELINE_NAME, name)
-                .put(WorkerMdc.PIPELINE_GENERATION, String.valueOf(pipeline.generation()))) {
+                .put(WorkerMdc.PIPELINE_GENERATION, String.valueOf(pipeline.generation()));
+             // Taken before the span: finding no room is not a run, so it leaves no failed span, count or line.
+             PullDocumentSlots.Slot ignoredSlot = slots.take()) {
             try {
                 // The answer is acted on inside the span, so the line about it carries the run's trace id.
                 runnerTracer.inSpan("enrichment.pull-run", Map.of("pipeline.name", name),
                         () -> act(pipeline, fetchAndPost(pipeline, confirmDigest), confirmDigest == null, stage));
-            } catch (PullBusyException e) {
-                // Not a run: it is put back in the queue and comes here again.
-                throw e;
             } catch (AdasSnapshotRefusedException e) {
                 if (e.getCode() != null && SETTLED_LATER.contains(e.getCode())) {
                     runnerMetrics.recordPullRun(name, REFUSED);
@@ -123,11 +126,8 @@ public class PullExecutor {
             } catch (PullSourceException e) {
                 throw failed(name, stage, SOURCE_FAILED, e);
             } catch (AdasContractException e) {
-                if (confirmDigest != null) {
-                    // Held with its digest until ADAS matches again, so this is not the end of the run.
-                    throw e;
-                }
-                throw failed(name, stage, ADAS_FAILED, e);
+                // Held until ADAS matches again, a second fetch with its digest, so this is not the end of the run.
+                throw e;
             } catch (RuntimeException e) {
                 throw failed(name, stage, ADAS_FAILED, e);
             } catch (Error e) {
@@ -138,10 +138,7 @@ public class PullExecutor {
     }
 
     private SnapshotAnswer fetchAndPost(PullPipelineDto pipeline, String confirmDigest) {
-        try (PullDocumentSlots.Slot ignored = slots.take()) {
-            PullDocument document = sourceClient.fetch(pipeline);
-            return snapshotClient.post(pipeline.name(), pipeline.generation(), document, confirmDigest);
-        }
+        return snapshotClient.post(pipeline.name(), pipeline.generation(), sourceClient.fetch(pipeline), confirmDigest);
     }
 
     private void act(PullPipelineDto pipeline, SnapshotAnswer answer, boolean first, String stage) {

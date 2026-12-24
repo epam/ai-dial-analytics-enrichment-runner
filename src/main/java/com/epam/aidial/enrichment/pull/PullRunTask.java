@@ -11,8 +11,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * The recurring task of {@code pull} pipelines, one instance per enabled pipeline (instance id = pipeline name) on its own
- * cron. A run that found no room for a document is put back for a few seconds; any other failure waits for the next cron
- * fire, which starts over.
+ * cron. A run that cannot start yet (no room for a document, a feed not read yet, an incompatible ADAS) is put back rather
+ * than lost; any other failure waits for the next cron fire, which starts over.
  */
 @Component
 public class PullRunTask {
@@ -26,7 +26,7 @@ public class PullRunTask {
                 ((PlainScheduleAndData) complete.getExecution().taskInstance.getData()).getSchedule().getNextExecutionTime(complete));
         this.task = Tasks.recurringWithPersistentSchedule(TASK_NAME, PlainScheduleAndData.class)
                 .onFailure((complete, operations) -> {
-                    if (!PullDocumentSlots.putBackIfBusy(complete, operations)) {
+                    if (!PullDocumentSlots.putBackIfHeld("the run of pull pipeline " + complete.getExecution().getId(), complete, operations)) {
                         nextFire.onFailure(complete, operations);
                     }
                 })

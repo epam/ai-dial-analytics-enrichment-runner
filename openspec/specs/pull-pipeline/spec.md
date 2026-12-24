@@ -65,7 +65,8 @@ reason, and counted as an unsupported pipeline.
 ### Requirement: One schedule per enabled pull pipeline
 
 Each enabled, admitted `pull` pipeline SHALL have one recurring schedule from its `trigger.cron`, a six-field cron in UTC. It
-SHALL be rescheduled when the cron or the `generation` changes, and cancelled when the pipeline is disabled, refused or gone.
+SHALL be rescheduled when the cron changes, and cancelled when the pipeline is disabled, refused or gone. A new `generation`
+with the same cron SHALL NOT move the next run, which uses the declaration of the latest feed read.
 
 #### Scenario: Disabled and enabled again
 
@@ -77,6 +78,12 @@ SHALL be rescheduled when the cron or the `generation` changes, and cancelled wh
 
 - **WHEN** a pipeline returns with a new cron and a higher `generation`
 - **THEN** its next run follows the new cron
+
+#### Scenario: Another declaration on the same cron
+
+- **GIVEN** a run that is due now, by "run now" or because it was held
+- **WHEN** the pipeline returns with a higher `generation` and the same cron
+- **THEN** that run keeps its time and posts under the new `generation`
 
 ### Requirement: Source connections
 
@@ -275,14 +282,22 @@ settles them. No run SHALL be repeated before the next cron run, and none SHALL 
 
 ### Requirement: No source is called while ADAS cannot take the document
 
-While ADAS is recorded as incompatible, or before the first successful read of the `pull` feed, a due cron run SHALL be
-skipped and a due second fetch SHALL be held, both without calling the source.
+While ADAS is recorded as incompatible, or before the first successful read of the `pull` feed, a due run and a due second
+fetch SHALL be held without calling the source: put back for a short time, not counted as a run or a failure, and started
+once the condition has passed. A run or second fetch that finds ADAS on another contract version by its own post SHALL be
+held in the same way.
 
 #### Scenario: ADAS on another contract version
 
 - **GIVEN** ADAS recorded as incompatible, and a second fetch that becomes due
 - **WHEN** ADAS becomes compatible again
 - **THEN** the source was not called in between, and the second fetch then runs
+
+#### Scenario: A daily run that came due while the runner was down
+
+- **GIVEN** a pipeline on a daily cron whose time passed while the runner was stopped
+- **WHEN** the runner starts, and the scheduler starts that run before the `pull` feed is read
+- **THEN** the run is held, and starts after the first successful read instead of waiting for the next day
 
 ### Requirement: Run now
 

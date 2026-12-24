@@ -85,12 +85,9 @@ public class PullPipelineSync {
             }
         }
 
-        for (PullPipelineDto previous : cache.getAll()) {
-            if (!desired.containsKey(previous.name())) {
-                runnerMetrics.evictPullPipeline(previous.name());
-            }
-        }
         cache.replaceAll(desired);
+        // Compared with what is held rather than with the previous poll, so a run that ended after its pipeline left is swept too.
+        runnerMetrics.retainPullPipelines(desired.keySet());
         runState.retain(desired.keySet());
     }
 
@@ -125,10 +122,9 @@ public class PullPipelineSync {
             }
             return;
         }
-        PullPipelineDto cached = cache.get(pipeline.name());
-        boolean redeclared = cached != null && (cached.generation() != pipeline.generation()
-                || !Objects.equals(cached.createdAt(), pipeline.createdAt()));
-        if ((redeclared || !data.equals(existing.get(pipeline.name()))) && scheduler.reschedule(instance)) {
+        // Only another cron moves the next run. A run reads its declaration from the cache when it starts, so a new
+        // generation needs nothing here, and moving the time would lose a run that is held or was asked for now.
+        if (!data.equals(existing.get(pipeline.name())) && scheduler.reschedule(instance)) {
             log.info("Pull pipeline {} rescheduled: generation={}", pipeline.name(), pipeline.generation());
         }
     }

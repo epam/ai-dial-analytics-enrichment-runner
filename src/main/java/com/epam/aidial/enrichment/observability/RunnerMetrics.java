@@ -24,6 +24,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -575,9 +576,13 @@ public class RunnerMetrics {
                 .increment();
     }
 
-    /** Drops the series of a {@code pull} pipeline that left the synced set. */
-    public void evictPullPipeline(String pipelineName) {
-        removeAll(pullRuns.remove(pipelineName));
+    /** Drops the series of every {@code pull} pipeline not in {@code pipelineNames}, the synced set. */
+    public void retainPullPipelines(Set<String> pipelineNames) {
+        for (String pipelineName : pullRuns.keySet()) {
+            if (!pipelineNames.contains(pipelineName)) {
+                removeAll(pullRuns.remove(pipelineName));
+            }
+        }
     }
 
     private void removeAll(Map<?, Counter> counters) {

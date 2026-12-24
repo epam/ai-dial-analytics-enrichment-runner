@@ -7,6 +7,7 @@ import com.epam.aidial.enrichment.adas.dto.SnapshotAnswer;
 import com.epam.aidial.enrichment.exception.AdasContractException;
 import com.epam.aidial.enrichment.exception.AdasSnapshotRefusedException;
 import com.epam.aidial.enrichment.exception.DryRunAdasUnavailableException;
+import com.epam.aidial.enrichment.exception.ErrorMessages;
 import com.epam.aidial.enrichment.exception.PipelineCacheNotReadyException;
 import com.epam.aidial.enrichment.exception.PipelineNotFoundException;
 import com.epam.aidial.enrichment.exception.PipelineNotRunnableException;
@@ -19,7 +20,7 @@ import com.github.kagkarlsson.scheduler.task.TaskInstanceId;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -147,8 +148,10 @@ public class PullOperatorService {
             return exchange.get();
         } catch (AdasContractException e) {
             throw new DryRunAdasUnavailableException(DryRunAdasUnavailableException.CONTRACT_MISMATCH, e.getMessage(), e);
-        } catch (ResourceAccessException e) {
-            throw new DryRunAdasUnavailableException(DryRunAdasUnavailableException.UNAVAILABLE, e.getMessage(), e);
+        } catch (RestClientException e) {
+            // Classified, because an answer that broke off half-way is a bare RestClientException, not a ResourceAccessException.
+            throw new DryRunAdasUnavailableException(DryRunAdasUnavailableException.UNAVAILABLE,
+                    "ADAS gave no complete answer: " + ErrorMessages.classify(e), e);
         } catch (AdasSnapshotRefusedException e) {
             if (e.getCode() == null) {
                 throw new DryRunAdasUnavailableException(DryRunAdasUnavailableException.UNAVAILABLE,

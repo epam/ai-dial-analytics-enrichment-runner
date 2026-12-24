@@ -283,7 +283,7 @@ outcomes is described in the ADAS guide `docs/pull-pipelines.md`; what the runne
 | `PULL_DIAL_CORE_BASE_URL`       | `pull.connections.dial-core.base-url` | _(empty)_ | No       | Base URL of DIAL Core for the connection `dial-core`. Empty means the connection does not exist. Does not fall back to `DIAL_BASE_URL`.       |
 | `PULL_DIAL_CORE_API_KEY`        | `pull.connections.dial-core.api-key`  | _(empty)_ | No       | Key sent to that connection; empty sends none. Never falls back to the ADAS or DIAL key. Supply from the deployment's secret store.           |
 | `PULL_MAX_RESPONSE_BYTES`       | `pull.max-response-bytes`             | `60MB`    | No       | Largest document accepted from a source. Keep it below ADAS's `PULL_MAX_REQUEST_BYTES`, which counts the few members around the document too. |
-| `PULL_MAX_CONCURRENT_DOCUMENTS` | `pull.max-concurrent-documents`       | `1`       | No       | Documents held in memory at once, over all pipelines, dry runs and approvals. A run that finds none free is tried again after 5 seconds.      |
+| `PULL_MAX_CONCURRENT_DOCUMENTS` | `pull.max-concurrent-documents`       | `1`       | No       | Documents held in memory at once, over all pipelines, dry runs and approvals. A run that finds none free is tried again a few seconds later.  |
 
 #### Connections
 
@@ -321,7 +321,8 @@ Connections are read at startup, so adding one needs a restart.
 - **Memory.** Each document is held once, as the bytes received. Budget `PULL_MAX_RESPONSE_BYTES` ×
   `PULL_MAX_CONCURRENT_DOCUMENTS` of heap for them on top of what scans and work items use.
 - **Cron.** Leave more time between runs than the pipeline's `confirm_after`: a run that is due while a second fetch is
-  waiting is skipped. Give pipelines with large documents different minutes.
+  waiting is skipped. Give pipelines with large documents different minutes. A run that comes due while the runner is down,
+  or while ADAS is on another contract version, starts once both are back, so a daily cron does not lose its day.
 - **ADAS timeout.** Posting a document uses `ADAS_READ_TIMEOUT_MS`, but at least 60 seconds.
 
 #### Run, try and approve

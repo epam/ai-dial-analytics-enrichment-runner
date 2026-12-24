@@ -44,6 +44,11 @@ failure handler therefore removes the row, except for a held condition (feed not
 missing permit, which put it back. A dead execution is revived, which is safe: ADAS answers `unchanged` if the first
 attempt was applied.
 
+A due `pull-run` is held under the same conditions instead of being skipped. db-scheduler starts a run that came due while the
+runner was down as soon as it is back, before the feed is read, so skipping it would cost a daily pipeline a whole day. For
+the same reason only another cron moves the next run: a new `generation` alone would move a held run, or one an operator
+asked for, to the next cron time, and a run reads its declaration when it starts anyway.
+
 **4. A dropped fetch is dropped twice.** The sync removes `pull-confirm` rows that no longer match an enabled pipeline's
 `generation` and `created_at`. The task checks the same when it starts, for a change synced while it was being picked.
 What neither sees, ADAS refuses by `generation`. `created_at` lives in the task data, so no table is needed.

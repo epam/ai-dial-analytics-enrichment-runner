@@ -5,6 +5,7 @@ import com.epam.aidial.enrichment.adas.AdasContract;
 import com.epam.aidial.enrichment.exception.AdasIncompatibleHoldException;
 import com.epam.aidial.enrichment.exception.HeldWorkException;
 import com.epam.aidial.enrichment.exception.PipelineCacheColdException;
+import com.epam.aidial.enrichment.exception.PullBusyException;
 import com.epam.aidial.enrichment.observability.ReadinessState;
 import com.epam.aidial.enrichment.observability.RunnerTracer;
 import com.epam.aidial.enrichment.support.CapturingAppender;
@@ -69,6 +70,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -91,6 +93,10 @@ class PullRunIntegrationTest {
     private PullExecutor executor;
     @Autowired
     private PullPipelineCache cache;
+    @Autowired
+    private PullDocumentSlots slots;
+    @Autowired
+    private PullRunState runState;
     @Autowired
     private Scheduler scheduler;
     @Autowired
@@ -251,9 +257,9 @@ class PullRunIntegrationTest {
         assertThat(cache.get("good")).isNotNull();
     }
 
-    /** After a restart a due second fetch may come before the first read of the feed; it waits rather than being dropped. */
+    /** After a restart a due run or second fetch comes before the first read of the feed; it waits rather than being dropped. */
     @Test
-    void secondFetchWaitsForTheFirstReadOfTheFeed() {
+    void dueRunAndSecondFetchWaitForTheFirstReadOfTheFeed() {
         pendingAtGenerationOne();
         PullConfirmation stored = (PullConfirmation) confirmation().orElseThrow().getData();
         ReflectionTestUtils.setField(cache, "pipelines", null);
@@ -261,8 +267,50 @@ class PullRunIntegrationTest {
 
         assertThatThrownBy(() -> executor.confirm(stored)).isInstanceOf(PipelineCacheColdException.class);
         assertThat(HeldWorkException.isHeld(catchThrowable(() -> executor.confirm(stored)))).isTrue();
-        executor.run(NAME);
+        assertThatThrownBy(() -> executor.run(NAME)).isInstanceOf(PipelineCacheColdException.class);
         SOURCE.verify(0, getRequestedFor(anyUrl()));
+    }
+
+    /** The next run is moved by another cron only: moving it for a new generation would lose a run that is held or asked for. */
+    @Test
+    void newGenerationKeepsTheTimeOfTheNextRun() {
+        synced(1, true);
+        Instant asked = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        scheduler.reschedule(TaskInstanceId.of("pull-run", NAME), asked);
+
+        synced(2, true);
+
+        assertThat(run(NAME).getExecutionTime()).isEqualTo(asked);
+        assertThat(cache.get(NAME).generation()).isEqualTo(2);
+    }
+
+    @Test
+    void runThatFindsNoRoomLeavesNoSpanCountOrError() {
+        synced(1, true);
+        double before = runsOfAnyResult();
+        try (PullDocumentSlots.Slot ignored = slots.take()) {
+            assertThatThrownBy(() -> executor.run(NAME)).isInstanceOf(PullBusyException.class);
+        }
+
+        verify(runnerTracer, never()).inSpan(eq("enrichment.pull-run"), any(), any(Runnable.class));
+        assertThat(runsOfAnyResult()).isEqualTo(before);
+        assertThat(runState.get(NAME)).isEmpty();
+    }
+
+    /** A run still executing when its pipeline leaves the feed counts itself after the series were dropped. */
+    @Test
+    void seriesOfRunThatOutlivedItsPipelineAreDroppedAtTheNextPoll() {
+        synced(1, true);
+        snapshot(NAME, answer("applied"));
+        executor.run(NAME);
+        feed();
+        sync.sync();
+        assertThat(meterRegistry.find("runner.pull.runs").tags("pipeline", NAME).counters()).isEmpty();
+
+        executor.run(NAME);
+        assertThat(runs("skipped")).isEqualTo(1);
+        sync.sync();
+        assertThat(meterRegistry.find("runner.pull.runs").tags("pipeline", NAME).counters()).isEmpty();
     }
 
     @Test
@@ -314,16 +362,27 @@ class PullRunIntegrationTest {
     }
 
     @Test
-    void incompatibleAdasSkipsTheRunAndHoldsTheSecondFetch() {
+    void incompatibleAdasHoldsTheRunAndTheSecondFetch() {
         pendingAtGenerationOne();
         PullConfirmation stored = (PullConfirmation) confirmation().orElseThrow().getData();
         scheduler.cancel(TaskInstanceId.of("pull-confirm", NAME));
         SOURCE.resetRequests();
         compatibilityState.markIncompatible("test");
 
-        executor.run(NAME);
+        assertThatThrownBy(() -> executor.run(NAME)).isInstanceOf(AdasIncompatibleHoldException.class);
         assertThatThrownBy(() -> executor.confirm(stored)).isInstanceOf(AdasIncompatibleHoldException.class);
         SOURCE.verify(0, getRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void skewMetByTheFirstPostHoldsTheRunWithoutFailure() {
+        synced(1, true);
+        ECHO.serve("7");
+        double before = runs("adas_failed");
+
+        assertThat(HeldWorkException.isHeld(catchThrowable(() -> executor.run(NAME)))).isTrue();
+        assertThat(runs("adas_failed")).isEqualTo(before);
+        assertThat(runState.get(NAME)).isEmpty();
     }
 
     @Test
@@ -458,6 +517,10 @@ class PullRunIntegrationTest {
 
     private List<String> names(String task) {
         return jdbcTemplate.queryForList("SELECT task_instance FROM scheduled_tasks WHERE task_name = ?", String.class, task);
+    }
+
+    private double runsOfAnyResult() {
+        return meterRegistry.find("runner.pull.runs").tags("pipeline", NAME).counters().stream().mapToDouble(Counter::count).sum();
     }
 
     private double runs(String result) {

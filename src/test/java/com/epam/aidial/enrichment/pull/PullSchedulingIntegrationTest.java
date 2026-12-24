@@ -124,6 +124,25 @@ class PullSchedulingIntegrationTest {
         PullTestSupport.ECHO.reset();
     }
 
+    /** The cron is daily, so a run left to its next fire instead of put back would be due hours from now. */
+    @Test
+    void runDueWhileAdasIsIncompatibleIsPutBackNotLost() {
+        feed(pipeline("h1", 1, true));
+        sync.sync();
+        PullTestSupport.ECHO.serve("7");
+        scheduler.reschedule(TaskInstanceId.of("pull-run", "h1"), Instant.now());
+
+        waitUntil(() -> count("task_name = 'pull-run' AND task_instance = 'h1' AND NOT picked AND last_success IS NOT NULL") == 1);
+        assertThat(count("task_name = 'pull-run' AND execution_time BETWEEN now() AND now() + interval '1 minute' "
+                + "AND consecutive_failures = 0")).isEqualTo(1);
+
+        PullTestSupport.ECHO.reset();
+        snapshot("h1", answer("unchanged"));
+        sync.sync();
+        scheduler.reschedule(TaskInstanceId.of("pull-run", "h1"), Instant.now());
+        waitUntil(() -> ADAS.findAll(postRequestedFor(urlEqualTo("/v1/pipelines/h1/snapshot"))).size() == 2);
+    }
+
     private int count(String where) {
         return jdbcTemplate.queryForObject("SELECT count(*) FROM scheduled_tasks WHERE " + where, Integer.class);
     }

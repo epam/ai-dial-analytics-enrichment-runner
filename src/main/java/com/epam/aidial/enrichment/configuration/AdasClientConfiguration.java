@@ -33,6 +33,9 @@ public class AdasClientConfiguration {
     public static final String ADAS_SNAPSHOT_REST_CLIENT = "adasSnapshotRestClient";
     public static final String API_KEY_HEADER = "Api-Key";
 
+    /** A snapshot is answered only once ADAS has compared and written it, so a shorter read timeout does not apply to it. */
+    private static final Duration MIN_SNAPSHOT_TIMEOUT = Duration.ofSeconds(60);
+
     @Bean(ADAS_REST_CLIENT)
     public RestClient adasRestClient(AdasProperties properties, AdasContractInterceptor contractInterceptor) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -48,9 +51,6 @@ public class AdasClientConfiguration {
         }
         return builder.build();
     }
-
-    /** A snapshot is answered only once ADAS has compared and written it, so a shorter read timeout does not apply to it. */
-    private static final Duration MIN_SNAPSHOT_TIMEOUT = Duration.ofSeconds(60);
 
     /**
      * The client that posts a {@code pull} pipeline's document. It streams the body and applies the same contract handshake

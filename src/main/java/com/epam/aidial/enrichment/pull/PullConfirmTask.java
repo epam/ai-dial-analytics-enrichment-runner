@@ -1,6 +1,5 @@
 package com.epam.aidial.enrichment.pull;
 
-import com.epam.aidial.enrichment.worker.WorkHold;
 import com.github.kagkarlsson.scheduler.task.helper.OneTimeTask;
 import com.github.kagkarlsson.scheduler.task.helper.Tasks;
 import org.springframework.beans.factory.ObjectProvider;
@@ -23,8 +22,7 @@ public class PullConfirmTask {
     public PullConfirmTask(ObjectProvider<PullExecutor> executor) {
         this.task = Tasks.oneTime(TASK_NAME, PullConfirmation.class)
                 .onFailure((complete, operations) -> {
-                    if (!PullDocumentSlots.putBackIfBusy(complete, operations)
-                            && !WorkHold.holdIfHeld("the second fetch of pull pipeline " + complete.getExecution().getId(), complete, operations)) {
+                    if (!PullDocumentSlots.putBackIfHeld("the second fetch of pull pipeline " + complete.getExecution().getId(), complete, operations)) {
                         operations.stop();
                     }
                 })

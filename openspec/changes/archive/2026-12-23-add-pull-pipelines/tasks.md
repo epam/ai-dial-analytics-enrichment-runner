@@ -17,7 +17,8 @@
 - [x] 2.2 Add admission: trigger, cron, connection and path, sharing the grammar with `RoutePath`. Verify each refusal with a unit
   test, and that it is logged once per generation
 - [x] 2.3 Add the `pull-run` and `pull-confirm` tasks and `PullPipelineSync`: create, reschedule and cancel `pull-run`, and remove
-  `pull-confirm` rows that no longer match. Verify with an integration test: enable, disable, new cron, new `generation`, new
+  `pull-confirm` rows that no longer match. Verify with an integration test: enable, disable, new cron, new `generation` (which
+  keeps the time of the next run), new
   `created_at`, deletion, an empty feed, and a failing `pull` feed that leaves `enrich` pipelines and readiness alone
 
 ## 3. Fetching and posting a document
@@ -36,7 +37,7 @@
 
 ## 4. Runs and the second fetch
 
-- [x] 4.1 Add the run: compatibility gate, permit, fetch, post, and what follows each outcome and refusal, as the spec lists them.
+- [x] 4.1 Add the run: held while ADAS is incompatible or the feed unread, permit, fetch, post, and what follows each outcome and refusal, as the spec lists them.
   Verify one test per outcome and per refusal code, and that a scheduled run never sends `approve_held`
 - [x] 4.2 Add the second fetch: scheduling on `pending`, skipped cron fires, the check of `generation` and `created_at`, removal after
   a failure, and holding while ADAS is incompatible or the feed unread. Verify with an integration test against PostgreSQL:

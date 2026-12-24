@@ -46,10 +46,13 @@ public class PullDocumentSlots {
         return slots::release;
     }
 
-    /** Puts a run that failed only for want of a slot back in the queue, and answers whether it was one. */
-    static <T> boolean putBackIfBusy(ExecutionComplete complete, ExecutionOperations<T> operations) {
+    /**
+     * Puts a run back in the queue when it could not start yet, and answers whether it was one: after {@link #PUT_BACK}
+     * when it found no slot, and as {@link WorkHold} does for any other condition the runner is waiting out.
+     */
+    static <T> boolean putBackIfHeld(String what, ExecutionComplete complete, ExecutionOperations<T> operations) {
         if (ExceptionUtils.indexOfType(complete.getCause().orElse(null), PullBusyException.class) < 0) {
-            return false;
+            return WorkHold.holdIfHeld(what, complete, operations);
         }
         WorkHold.hold(complete, operations, PUT_BACK);
         return true;
