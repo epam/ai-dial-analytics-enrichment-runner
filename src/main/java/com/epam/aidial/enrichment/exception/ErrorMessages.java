@@ -131,7 +131,9 @@ public final class ErrorMessages {
                 || failure instanceof AdasContractException
                 || failure instanceof AdasTransportException
                 || failure instanceof AdasMalformedResponseException
-                || failure instanceof ScanRowTooLargeException;
+                || failure instanceof ScanRowTooLargeException
+                || failure instanceof PullSourceException
+                || failure instanceof AdasSnapshotRefusedException;
     }
 
     /** The simple name, or the qualified one for an anonymous or local class, whose simple name is empty. */

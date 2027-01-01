@@ -4,8 +4,8 @@ Exercises the enrichment path against a real ADAS + ClickHouse + Postgres: regis
 seed source rows, run the runner, and verify the enrichment table populates and reads back joined
 onto its source. Also verifies idempotency (running a scan twice yields the same result).
 
-Sections 1–7 walk the row × LLM lane; §8 covers group enrichment, §9 Class-1 (SQL), and §10 bounded
-backfill. Each of the three lanes is worth walking once per environment — they fail in different places.
+Sections 1–7 walk the row × LLM lane; §8 covers group enrichment, §9 Class-1 (SQL), §11 pull pipelines, and §10 bounded
+backfill. Each of the four lanes is worth walking once per environment — they fail in different places.
 
 ## Prerequisites
 
@@ -466,7 +466,44 @@ target enrichment. Marked, queued and evaluated are three different states, and 
 
 ---
 
-## 11. Reading a starved write lane
+## 11. Pull pipeline — a table kept equal to a REST list
+
+Follow the example in the ADAS guide `docs/pull-pipelines.md` for the `pull-sources` setting, the table and the pipeline
+declaration, with any static JSON server as the source. The default `confirm_after` and cron are slow for a walk-through:
+use `"confirm_after": "10s"`, a daily cron, and start each run by hand. Leave `as_of` out unless the server rebuilds the
+document.
+
+```bash
+mkdir -p /tmp/pull-source/v1/admin
+cat > /tmp/pull-source/v1/admin/spending-limits <<'JSON'
+{"formatVersion": 1, "budgets": [
+  {"id": "a", "origin": "policy", "costObject": "a", "policy": "a", "limits": {"day": 10, "month": 200}, "expiresAt": null, "updatedAt": null},
+  {"id": "b", "origin": "policy", "costObject": "b", "policy": "b", "limits": {"day": null, "month": 1500.5}, "expiresAt": null, "updatedAt": null}
+]}
+JSON
+python3 -m http.server 5200 --directory /tmp/pull-source &
+
+export PULL_DIAL_CORE_BASE_URL=http://localhost:5200     # then start the runner as in §1
+R=localhost:5100/v1/pipelines/budget-instances-pull
+```
+
+Walk it in this order. Each `pull/run` answers `202`; read the outcome from `curl -s $R/runtime | jq .pull`, or from
+`pull_runs` through ADAS. A run starts within `DB_SCHEDULER_POLLING_INTERVAL`. Every member the declaration maps must be in the
+document, with `null` for no value; otherwise the answer is `422 snapshot_invalid`.
+
+| Step | Expect |
+|---|---|
+| `POST $R/pull/try` before the pair is in `pull-sources` | `422` naming the setting, and no request in the source's own log |
+| `POST $R/pull/try` with the pair allowed, pipeline still disabled | `outcome` `pending`, two `add` changes; nothing written |
+| Enable the pipeline, wait one poll, `POST $R/pull/run` | `last_outcome` `pending` with `confirm_at`; after it, `applied` and two rows in the table |
+| `POST $R/pull/run` again | `unchanged` |
+| Remove budget `b` from the file, `POST $R/pull/run` | `pending`, then `held` with `held_by` `max_closed_percent`; the table is unchanged |
+| `POST $R/pull/try`, then `POST $R/pull/approve` with its `digest` | `applied`; the row of `b` has a `valid_to` |
+
+`pull_runs` then holds `applied`, `unchanged`, `held` and `applied`; a `pending` answer writes no row. The runner's own log has
+one line per run and nothing from the document.
+
+## 12. Reading a starved write lane
 
 What a write lane starved behind a deep compute backlog looks like, and what it looks like now that write-back has its own priority lane.
 

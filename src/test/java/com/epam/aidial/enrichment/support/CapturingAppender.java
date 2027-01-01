@@ -9,7 +9,9 @@ import org.apache.logging.log4j.core.config.Property;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Captures every log record emitted while it is attached, at every level, so a test can assert on what was
@@ -22,7 +24,10 @@ import java.util.List;
  */
 public final class CapturingAppender extends AbstractAppender {
 
+    private static final String RUNNER_LOGGERS = "com.epam";
+
     private final List<String> messages = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, Level> levelsBefore = new HashMap<>();
 
     private CapturingAppender() {
         super("capturing-" + System.nanoTime(), null, null, true, Property.EMPTY_ARRAY);
@@ -39,11 +44,28 @@ public final class CapturingAppender extends AbstractAppender {
         return appender;
     }
 
+    /**
+     * The same with the runner's own loggers lowered too. They have levels of their own, which the root's does
+     * not override, so {@link #attachAtTrace()} alone does not see their DEBUG lines.
+     */
+    public static CapturingAppender attachAtTraceEverywhere() {
+        CapturingAppender appender = attachAtTrace();
+        LoggerContext context = (LoggerContext) org.apache.logging.log4j.LogManager.getContext(false);
+        context.getConfiguration().getLoggers().forEach((name, config) -> {
+            if (name.startsWith(RUNNER_LOGGERS)) {
+                appender.levelsBefore.put(name, config.getLevel());
+            }
+        });
+        appender.levelsBefore.keySet().forEach(name -> Configurator.setLevel(name, Level.TRACE));
+        return appender;
+    }
+
     /** Detaches the appender and restores the root level. */
     public void detach(Level restoreTo) {
         LoggerContext context = (LoggerContext) org.apache.logging.log4j.LogManager.getContext(false);
         context.getConfiguration().getRootLogger().removeAppender(getName());
         Configurator.setRootLevel(restoreTo);
+        levelsBefore.forEach(Configurator::setLevel);
         context.updateLoggers();
         stop();
     }

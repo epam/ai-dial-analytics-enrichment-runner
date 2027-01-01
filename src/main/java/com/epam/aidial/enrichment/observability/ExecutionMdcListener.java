@@ -6,6 +6,8 @@ import com.epam.aidial.enrichment.exception.HeldWorkException;
 import com.epam.aidial.enrichment.exception.LogSafe;
 import com.epam.aidial.enrichment.persistence.RunHistoryEntity;
 import com.epam.aidial.enrichment.persistence.RunHistoryRepository;
+import com.epam.aidial.enrichment.pull.PullConfirmTask;
+import com.epam.aidial.enrichment.pull.PullRunTask;
 import com.epam.aidial.enrichment.scan.DeterministicId;
 import com.epam.aidial.enrichment.worker.ChunkPayload;
 import com.epam.aidial.enrichment.worker.EnrichChunkTask;
@@ -50,9 +52,10 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ExecutionMdcListener extends AbstractSchedulerListener {
 
-    /** Tasks whose {@code FailureHandler} logs the failure itself — cause, stage, pipeline and the one stack. */
+    /** Tasks that log their own failure — cause, stage, pipeline and the one stack — in a failure handler or executor. */
     private static final Set<String> HANDLER_LOGS_FAILURE = Set.of(
-            EnrichChunkTask.TASK_NAME, GroupChunkTask.TASK_NAME, UpsertRowsTask.TASK_NAME, BackfillTask.TASK_NAME);
+            EnrichChunkTask.TASK_NAME, GroupChunkTask.TASK_NAME, UpsertRowsTask.TASK_NAME, BackfillTask.TASK_NAME,
+            PullRunTask.TASK_NAME, PullConfirmTask.TASK_NAME);
 
     /** The scope opened at an execution's start, closed at its completion on the same worker thread. */
     private static final ThreadLocal<WorkerMdc.Scope> SCOPE = new ThreadLocal<>();

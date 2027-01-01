@@ -8,7 +8,7 @@ import java.time.Instant;
 /** The pipeline's state, decided by the same rules as the status heartbeat. */
 @Schema(description = "The pipeline's state; the pause fields are present only while it is paused")
 public record RuntimeStatusDto(
-        @Schema(allowableValues = {"active", "paused", "held", "over_budget", "backpressured"})
+        @Schema(allowableValues = {"active", "stopped", "paused", "held", "over_budget", "backpressured"})
         String state,
         @Schema(allowableValues = {"operator", "breaker"})
         String origin,

@@ -2,6 +2,7 @@ package com.epam.aidial.enrichment.adas;
 
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
 import com.epam.aidial.enrichment.adas.dto.PipelineListDto;
+import com.epam.aidial.enrichment.adas.dto.PullPipelineDto;
 import com.epam.aidial.enrichment.configuration.AdasClientConfiguration;
 import com.epam.aidial.enrichment.observability.trace.LogExecution;
 import lombok.RequiredArgsConstructor;
@@ -74,15 +75,40 @@ public class AdasRegistryClient {
     /** The unparseable disabled entries the previous poll skipped, so each is warned about once, not every poll. */
     private volatile Set<String> skippedLastPoll = Set.of();
 
+    /** The same for the {@code pull} feed, which is read separately. */
+    private volatile Set<String> skippedPullLastPoll = Set.of();
+
     /**
      * Fetches every {@code enrich} pipeline ADAS serves, enabled or not. Passing {@code null} returns all of them
      * (phase-1 default); a non-null {@code updatedSince} adds the {@code updated_since} query filter.
      */
     public List<PipelineDto> fetchPipelines(Instant updatedSince) {
+        Set<String> skipped = new HashSet<>();
+        List<PipelineDto> pipelines = bind(read(ENRICH_KIND, updatedSince), PipelineDto.class, skippedLastPoll, skipped);
+        skippedLastPoll = skipped;
+        return pipelines;
+    }
+
+    /**
+     * Fetches every {@code pull} pipeline ADAS serves, enabled or not. An entry of another kind is left out: a
+     * {@code pull} pipeline is recognised by its own kind, never by the feed it arrived in.
+     */
+    public List<PullPipelineDto> fetchPullPipelines() {
+        List<JsonNode> entries = read(PullPipelineDto.KIND, null).stream()
+                .filter(entry -> PullPipelineDto.KIND.equals(entry.path("kind").asString("")))
+                .toList();
+        Set<String> skipped = new HashSet<>();
+        List<PullPipelineDto> pipelines = bind(entries, PullPipelineDto.class, skippedPullLastPoll, skipped);
+        skippedPullLastPoll = skipped;
+        return pipelines;
+    }
+
+    /** The entries of one kind's compiled listing, left unbound. */
+    private List<JsonNode> read(String kind, Instant updatedSince) {
         String body = restClient.get()
                 .uri(uriBuilder -> {
                     uriBuilder.path("/v1/pipelines");
-                    uriBuilder.queryParam("kind", ENRICH_KIND);
+                    uriBuilder.queryParam("kind", kind);
                     uriBuilder.queryParam("view", COMPILED_VIEW);
                     if (updatedSince != null) {
                         uriBuilder.queryParam("updated_since", updatedSince.toString());
@@ -95,27 +121,27 @@ public class AdasRegistryClient {
             return List.of();
         }
         RawListing listing = jsonMapper.readValue(body, RawListing.class);
-        if (listing.pipelines() == null) {
-            return List.of();
-        }
-        List<PipelineDto> pipelines = new ArrayList<>(listing.pipelines().size());
-        Set<String> skipped = new HashSet<>();
-        for (JsonNode entry : listing.pipelines()) {
+        return listing.pipelines() == null ? List.of() : listing.pipelines();
+    }
+
+    /** Binds each entry on its own, collecting into {@code skipped} the disabled ones that do not parse. */
+    private <T> List<T> bind(List<JsonNode> entries, Class<T> type, Set<String> skippedBefore, Set<String> skipped) {
+        List<T> pipelines = new ArrayList<>(entries.size());
+        for (JsonNode entry : entries) {
             try {
-                pipelines.add(jsonMapper.treeToValue(entry, PipelineDto.class));
+                pipelines.add(jsonMapper.treeToValue(entry, type));
             } catch (JacksonException e) {
                 if (!isDisabled(entry)) {
                     throw e;
                 }
                 String key = entry.path("name").asString("?") + "@" + entry.path("generation").asString("?");
                 skipped.add(key);
-                if (!skippedLastPoll.contains(key)) {
+                if (!skippedBefore.contains(key)) {
                     log.warn("Skipping disabled pipeline {} in the sync feed: its entry does not parse ({}); it reads as absent "
                             + "until it does", key, e.getOriginalMessage());
                 }
             }
         }
-        skippedLastPoll = skipped;
         return pipelines;
     }
 

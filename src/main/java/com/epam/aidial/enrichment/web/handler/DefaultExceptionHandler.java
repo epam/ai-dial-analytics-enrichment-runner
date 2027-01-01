@@ -1,5 +1,6 @@
 package com.epam.aidial.enrichment.web.handler;
 
+import com.epam.aidial.enrichment.exception.AdasSnapshotRefusedException;
 import com.epam.aidial.enrichment.exception.BackfillConflictException;
 import com.epam.aidial.enrichment.exception.BackfillRunNotFoundException;
 import com.epam.aidial.enrichment.exception.BackfillWindowException;
@@ -19,6 +20,9 @@ import com.epam.aidial.enrichment.exception.PipelineCacheNotReadyException;
 import com.epam.aidial.enrichment.exception.PipelineNotFoundException;
 import com.epam.aidial.enrichment.exception.PipelineNotPausedException;
 import com.epam.aidial.enrichment.exception.PipelineNotRunnableException;
+import com.epam.aidial.enrichment.exception.PullBusyException;
+import com.epam.aidial.enrichment.exception.PullConflictException;
+import com.epam.aidial.enrichment.exception.PullSourceException;
 import com.epam.aidial.enrichment.exception.SpendBudgetExhaustedException;
 import com.epam.aidial.enrichment.exception.UnknownEnumValueException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -213,7 +217,7 @@ public class DefaultExceptionHandler {
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     @ExceptionHandler(DryRunAdasUnavailableException.class)
     public ErrorView handleDryRunAdasUnavailable(HttpServletRequest req, DryRunAdasUnavailableException ex) {
-        log.warn("[{}] Request: {} - ADAS unavailable to a dry run: {}", req.getMethod(), req.getServletPath(),
+        log.warn("[{}] Request: {} - ADAS unavailable to a dry run or an approval: {}", req.getMethod(), req.getServletPath(),
                 ErrorMessages.classify(ex.getCause() == null ? ex : ex.getCause()));
         return new ErrorView(req, HttpStatus.SERVICE_UNAVAILABLE, ex.getCode(), ex.getMessage());
     }
@@ -227,6 +231,34 @@ public class DefaultExceptionHandler {
         HttpStatus status = HttpStatus.resolve(ex.getStatus());
         HttpStatus effective = status == null ? HttpStatus.BAD_GATEWAY : status;
         return ResponseEntity.status(effective).body(new ErrorView(req, effective, ex.getCode(), ex.getMessage()));
+    }
+
+    /** ADAS refused a call of a pull dry run or approval, which answers with ADAS's own status, code and message. */
+    @ExceptionHandler(AdasSnapshotRefusedException.class)
+    public ResponseEntity<ErrorView> handleAdasSnapshotRefused(HttpServletRequest req, AdasSnapshotRefusedException ex) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatus());
+        HttpStatus effective = status == null ? HttpStatus.BAD_GATEWAY : status;
+        String message = ex.getAdasMessage() == null ? ex.getMessage() : ex.getAdasMessage();
+        return ResponseEntity.status(effective).body(new ErrorView(req, effective, ex.getCode(), message));
+    }
+
+    @ResponseStatus(HttpStatus.BAD_GATEWAY)
+    @ExceptionHandler(PullSourceException.class)
+    public ErrorView handlePullSource(HttpServletRequest req, PullSourceException ex) {
+        log.warn("[{}] Request: {} - {}", req.getMethod(), req.getServletPath(), ex.getMessage());
+        return new ErrorView(req, HttpStatus.BAD_GATEWAY, "pull_source_failed", ex.getMessage());
+    }
+
+    @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)
+    @ExceptionHandler(PullBusyException.class)
+    public ErrorView handlePullBusy(HttpServletRequest req, PullBusyException ex) {
+        return new ErrorView(req, HttpStatus.TOO_MANY_REQUESTS, "pull_busy", ex.getMessage());
+    }
+
+    @ResponseStatus(HttpStatus.CONFLICT)
+    @ExceptionHandler(PullConflictException.class)
+    public ErrorView handlePullConflict(HttpServletRequest req, PullConflictException ex) {
+        return new ErrorView(req, HttpStatus.CONFLICT, ex.getCode(), ex.getMessage());
     }
 
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)

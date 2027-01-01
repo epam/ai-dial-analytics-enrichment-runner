@@ -12,6 +12,7 @@ import com.epam.aidial.enrichment.persistence.DlqItemEntity;
 import com.epam.aidial.enrichment.persistence.DlqItemRepository;
 import com.epam.aidial.enrichment.persistence.PipelineCursorEntity;
 import com.epam.aidial.enrichment.persistence.PipelineCursorRepository;
+import com.epam.aidial.enrichment.pull.PullPipelineCache;
 import com.epam.aidial.enrichment.scan.DeterministicId;
 import com.epam.aidial.enrichment.scan.PipelineScanTask;
 import com.epam.aidial.enrichment.spend.SpendService;
@@ -72,6 +73,9 @@ class PipelineRuntimeIntegrationTest {
     private PipelineCache pipelineCache;
 
     @Autowired
+    private PullPipelineCache pullPipelineCache;
+
+    @Autowired
     private PipelineRunOutcome runOutcome;
 
     @Autowired
@@ -115,6 +119,7 @@ class PipelineRuntimeIntegrationTest {
                 .groupBy("conversation_id").grainKey("conversation_id")
                 .readyWhen(new ReadyWhenDto(null, "not-a-duration", null, null))
                 .build();
+        pullPipelineCache.replaceAll(Map.of());
         pipelineCache.replaceAll(Map.of(ROW, row, GROUP, group, CLASS1, class1, BUDGETED, budgeted, UNPARSEABLE, unparseable));
         runOutcome.retain(Set.of());
         for (String name : List.of(ROW, GROUP, CLASS1, BUDGETED)) {

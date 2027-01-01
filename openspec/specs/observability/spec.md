@@ -4,7 +4,9 @@
 The runner's own signals and how they stay cheap: health probes, a Prometheus scrape endpoint, OTLP export,
 and the discipline that keeps gauges from doing unbounded work on the scrape path or growing unbounded
 cardinality.
+
 ## Requirements
+
 ### Requirement: Health endpoint for liveness and readiness
 
 The service SHALL expose an Actuator health endpoint at `/actuator/health` with `/actuator/health/liveness`
@@ -247,13 +249,13 @@ a log query and a trace filter can be written from the same value without transl
   `runner.pipelines.paused` and `runner.pipelines.unsupported`.
 - **Per-pipeline series** SHALL carry the tag key `pipeline` — on `runner.spend.calls.today`,
   `runner.scan.lag.seconds`, `runner.class1.rows.written`, `runner.scan.rows.skipped`,
-  `runner.scan.pages.refused` and `runner.backfill.batch.failures`.
+  `runner.scan.pages.refused`, `runner.backfill.batch.failures` and `runner.pull.runs`.
 - The **MDC** key SHALL be `pipeline_name`. It SHALL be present on every record logged while a pipeline-scoped
   execution runs, including its failure processing, and it SHALL be exported under the same name as an OTLP
   log-record attribute.
 - The **span attribute** SHALL be `pipeline.name`, set on every span the runner opens that is scoped to one
   pipeline: the scan tick, the dirty-mark, the materialize, the group sweep, the group assembly, the DIAL
-  call and the upsert.
+  call, the upsert and the `pull` run.
 
 A series that is **not** scoped to one pipeline SHALL carry no `pipeline` tag rather than a placeholder
 value: `runner.adas.contract.compatible` and `runner.sync.empty.feeds` describe the runner's relationship
@@ -261,7 +263,7 @@ with ADAS, which no pipeline owns, and `runner.pipeline.state.resets` describes 
 
 Span **names** are unaffected and SHALL keep their existing spellings (`enrichment.scan-tick`,
 `enrichment.dirty-mark`, `enrichment.materialize`, `enrichment.group-sweep`, `enrichment.group-assembly`,
-`enrichment.dial-call`, `enrichment.upsert`) — they name an activity, not an identity.
+`enrichment.dial-call`, `enrichment.upsert`, `enrichment.pull-run`) — they name an activity, not an identity.
 
 These spellings are a contract with dashboards, alerts and log queries rather than an internal detail: a
 renamed series does not fail, it goes **blank**, so the signal an operator watches disappears silently. That
@@ -690,12 +692,15 @@ NOT export every MDC key, which would also duplicate the trace context each reco
 
 ### Requirement: Each pipeline reports its status periodically
 
-The runner SHALL log one status line per synced pipeline every `observability.status-report.interval`
+The runner SHALL log one status line per synced `enrich` pipeline every `observability.status-report.interval`
 (`STATUS_REPORT_INTERVAL`, default `5m`). Each line SHALL carry:
 - the lane and the generation;
 - the state: stopped, active, paused with its origin, over budget, backpressured, or held;
 - how long ago it last wrote, and the rows written and items dead-lettered since the previous line;
 - the lag, how long ago it last scanned, and when it next fires, including whether that fire is overdue.
+
+A `pull` pipeline SHALL have no status line: each of its runs is logged with its result, and ADAS publishes how old its
+data is, which also covers a stopped runner.
 
 The runner SHALL additionally log one runner-wide line carrying:
 - the sync age and ADAS compatibility;
@@ -730,6 +735,12 @@ Stopping is the failure a log-only operator cannot otherwise see: a pipeline tha
 - **WHEN** the status report runs twice
 - **THEN** each report names the run and its pipeline at WARN, and the runner line counts it as orphaned
 - **AND** listing backfills logs nothing about it
+
+#### Scenario: A pull pipeline has no status line
+
+- **GIVEN** one synced `enrich` pipeline and one synced `pull` pipeline
+- **WHEN** the status report runs
+- **THEN** it logs a line for the `enrich` pipeline and the runner-wide line, and none for the `pull` one
 
 #### Scenario: A stalled pipeline warns
 
@@ -774,4 +785,3 @@ count and the stages. That holds even when no row of the chunk was written.
 
 - **WHEN** every row of a chunk is dead-lettered
 - **THEN** a WARN names the pipeline, the number of rows and their stages
-

@@ -14,6 +14,9 @@ Values can be computed in three ways:
 - **Per group of rows with an LLM**: for example, a summary of a whole chat session
 - **Per row with SQL**: no LLM call; ADAS computes the value inside ClickHouse
 
+It can also keep a table equal to a list that a REST service returns, such as budgets or prices: it fetches the document on
+a schedule and ADAS writes what changed.
+
 Each enrichment is configured in ADAS as a *pipeline*: what to read, how to compute it, and where to write
 the result. The runner picks up pipelines automatically, processes only new data, and calls
 [DIAL Core](https://github.com/epam/ai-dial-core) for the LLM steps. It keeps its own state in PostgreSQL.
@@ -34,6 +37,8 @@ the result. The runner picks up pipelines automatically, processes only new data
 
 - **Pipeline sync**: Picks up enabled enrichment pipelines from ADAS and schedules one recurring task
   for each.
+- **Pull pipelines**: Fetches a JSON document from a configured REST source on a cron, confirms a change with a second
+  fetch, and posts it to ADAS, with a dry run and an approval for changes that ADAS holds back.
 - **Incremental scans**: Cursor-based scanning that processes only new rows, plus bounded backfills on
   demand.
 - **Exactly-once effect**: Execution is at-least-once and duplicate writes collapse in the enrichment
@@ -128,7 +133,7 @@ Health probes and the Prometheus endpoint stay public in every mode. See
 | Document                                              | What it covers                                           |
 |-------------------------------------------------------|----------------------------------------------------------|
 | [Configuration](docs/configuration.md)                | Every variable, health probes, and release order         |
-| [End-to-end runbook](docs/e2e-runbook.md)             | Running all three lanes locally against ADAS             |
+| [End-to-end runbook](docs/e2e-runbook.md)             | Running all four lanes locally against ADAS              |
 | [Kubernetes exposure](docs/kubernetes-exposure.md)    | Endpoint allowlist, ingress and network policy           |
 | [Cloud SQL access](docs/cloud-sql-access.md)          | Runtime-state database on Cloud SQL with IAM auth        |
 | Upgrade guides (`docs/release-<version>-upgrade.md`)  | Operator steps for each release                          |

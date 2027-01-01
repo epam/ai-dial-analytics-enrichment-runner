@@ -2,6 +2,7 @@ package com.epam.aidial.enrichment.runtime;
 
 import com.epam.aidial.enrichment.adas.AdasCompatibilityState;
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
+import com.epam.aidial.enrichment.adas.dto.PullPipelineDto;
 import com.epam.aidial.enrichment.configuration.GroupProperties;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry;
 import com.epam.aidial.enrichment.pause.PipelinePauseRegistry.Pause;
@@ -97,6 +98,17 @@ public class PipelineStatusResolver {
         }
         Duration stallAfter = stallAfter(pipeline, now);
         return new Status(state(pipeline), isStalled(lastWrite, lagSeconds, stallAfter, now), stallAfter, null);
+    }
+
+    /**
+     * A {@code pull} pipeline's state. It spends nothing, queues nothing and is never paused by the breaker, and a change a
+     * guard held is an outcome of its last run rather than a state of the pipeline.
+     */
+    public State resolvePull(PullPipelineDto pipeline) {
+        if (!pipeline.enabled()) {
+            return State.STOPPED;
+        }
+        return compatibilityState.isCompatible() ? State.ACTIVE : State.HELD;
     }
 
     private State state(PipelineDto pipeline) {

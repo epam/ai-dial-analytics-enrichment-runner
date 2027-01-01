@@ -3,6 +3,8 @@ package com.epam.aidial.enrichment.configuration;
 import com.epam.aidial.enrichment.backfill.BackfillTask;
 import com.epam.aidial.enrichment.class1.Class1MaterializeTask;
 import com.epam.aidial.enrichment.observability.ExecutionMdcListener;
+import com.epam.aidial.enrichment.pull.PullConfirmTask;
+import com.epam.aidial.enrichment.pull.PullRunTask;
 import com.epam.aidial.enrichment.scan.PipelineScanTask;
 import com.epam.aidial.enrichment.worker.EnrichChunkTask;
 import com.epam.aidial.enrichment.worker.group.GroupChunkTask;
@@ -39,11 +41,13 @@ public class DbSchedulerConfiguration {
     public Scheduler scheduler(DataSource dataSource, PipelineScanTask pipelineScanTask,
                                EnrichChunkTask enrichChunkTask, BackfillTask backfillTask,
                                Class1MaterializeTask class1MaterializeTask, GroupChunkTask groupChunkTask,
-                               UpsertRowsTask upsertRowsTask, ExecutionMdcListener executionMdcListener,
+                               UpsertRowsTask upsertRowsTask, PullRunTask pullRunTask,
+                               PullConfirmTask pullConfirmTask, ExecutionMdcListener executionMdcListener,
                                DbSchedulerProperties properties) {
         DataSource txAware = new TransactionAwareDataSourceProxy(dataSource);
         return Scheduler.create(txAware, pipelineScanTask.task(), enrichChunkTask.task(), backfillTask.task(),
-                        class1MaterializeTask.task(), groupChunkTask.task(), upsertRowsTask.task())
+                        class1MaterializeTask.task(), groupChunkTask.task(), upsertRowsTask.task(), pullRunTask.task(),
+                        pullConfirmTask.task())
                 .enablePriority()
                 .serializer(new JacksonSerializer())
                 .threads(properties.threads())

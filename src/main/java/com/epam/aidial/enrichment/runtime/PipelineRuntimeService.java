@@ -1,6 +1,7 @@
 package com.epam.aidial.enrichment.runtime;
 
 import com.epam.aidial.enrichment.adas.dto.PipelineDto;
+import com.epam.aidial.enrichment.adas.dto.PullPipelineDto;
 import com.epam.aidial.enrichment.configuration.GroupProperties;
 import com.epam.aidial.enrichment.exception.PipelineCacheNotReadyException;
 import com.epam.aidial.enrichment.exception.PipelineNotFoundException;
@@ -14,6 +15,10 @@ import com.epam.aidial.enrichment.persistence.GroupStateWriter;
 import com.epam.aidial.enrichment.persistence.GroupStateWriter.GroupCounts;
 import com.epam.aidial.enrichment.persistence.PipelineCursorEntity;
 import com.epam.aidial.enrichment.persistence.PipelineCursorRepository;
+import com.epam.aidial.enrichment.pull.PullConfirmTask;
+import com.epam.aidial.enrichment.pull.PullPipelineCache;
+import com.epam.aidial.enrichment.pull.PullRunState;
+import com.epam.aidial.enrichment.pull.PullRunTask;
 import com.epam.aidial.enrichment.runtime.PipelineRunOutcome.Outcome;
 import com.epam.aidial.enrichment.runtime.PipelineStatusResolver.Status;
 import com.epam.aidial.enrichment.scan.DeterministicId;
@@ -27,6 +32,7 @@ import com.epam.aidial.enrichment.web.dto.runtime.PipelineRuntimeDto;
 import com.epam.aidial.enrichment.web.dto.runtime.RuntimeFailuresDto;
 import com.epam.aidial.enrichment.web.dto.runtime.RuntimeGroupsDto;
 import com.epam.aidial.enrichment.web.dto.runtime.RuntimeProgressDto;
+import com.epam.aidial.enrichment.web.dto.runtime.RuntimePullDto;
 import com.epam.aidial.enrichment.web.dto.runtime.RuntimeQueueDto;
 import com.epam.aidial.enrichment.web.dto.runtime.RuntimeScheduleDto;
 import com.epam.aidial.enrichment.web.dto.runtime.RuntimeSpendDto;
@@ -72,6 +78,8 @@ public class PipelineRuntimeService {
     private final SpendService spendService;
     private final DlqItemRepository dlqItemRepository;
     private final GroupProperties groupProperties;
+    private final PullPipelineCache pullPipelineCache;
+    private final PullRunState pullRunState;
 
     /**
      * The pipeline's runtime view.
@@ -87,6 +95,13 @@ public class PipelineRuntimeService {
         }
         PipelineDto pipeline = pipelineCache.get(pipelineName);
         if (pipeline == null) {
+            PullPipelineDto pull = pullPipelineCache.get(pipelineName);
+            if (pull != null) {
+                return pullRuntime(pull);
+            }
+            if (!pullPipelineCache.isPopulated()) {
+                throw new PipelineCacheNotReadyException();
+            }
             throw new PipelineNotFoundException(pipelineName);
         }
         Instant now = clock.instant();
@@ -110,7 +125,30 @@ public class PipelineRuntimeService {
                 class1 ? null : queue(pipelineName),
                 group ? groups(pipeline, now).orElse(null) : null,
                 class1 ? null : spend(pipelineName),
-                class1 ? null : failures(pipelineName));
+                class1 ? null : failures(pipelineName),
+                null);
+    }
+
+    /** The runtime view of a {@code pull} pipeline: a schedule and ADAS's last decision, and none of the work-item sections. */
+    private PipelineRuntimeDto pullRuntime(PullPipelineDto pipeline) {
+        String name = pipeline.name();
+        PullRunState.State last = pullRunState.get(name).orElse(null);
+        RecurringExecution recurring = queueReader.recurring(PullRunTask.TASK_NAME, name).orElse(null);
+        RecurringExecution confirmation = queueReader.recurring(PullConfirmTask.TASK_NAME, name).orElse(null);
+        boolean confirming = confirmation != null && confirmation.picked();
+        Optional<Outcome> outcome = last == null ? Optional.empty()
+                : Optional.of(new Outcome(null, null, last.lastError(), last.lastErrorAt()));
+        RuntimeScheduleDto schedule = schedule(null, recurring, outcome);
+        if (confirming) {
+            schedule = new RuntimeScheduleDto(null, schedule.nextRunAt(), true, schedule.consecutiveFailures(),
+                    schedule.lastError(), schedule.lastErrorAt());
+        }
+        return new PipelineRuntimeDto(name, PullPipelineDto.KIND, pipeline.generation(),
+                new RuntimeStatusDto(lowercase(statusResolver.resolvePull(pipeline)), null, null, null, null),
+                schedule, null, null, null, null, null,
+                new RuntimePullDto(last == null ? null : last.outcome(), last == null ? null : last.outcomeAt(),
+                        last == null ? null : last.counts(), last == null ? null : last.heldBy(),
+                        confirmation == null || confirming ? null : confirmation.executionTime()));
     }
 
     private static RuntimeStatusDto status(Status status) {

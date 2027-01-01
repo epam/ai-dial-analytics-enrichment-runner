@@ -154,6 +154,14 @@ scan:
   max-row-bytes: ${SCAN_MAX_ROW_BYTES:64MB}
   max-chunk-bytes: ${SCAN_MAX_CHUNK_BYTES:4MB}
 
+pull:
+  max-response-bytes: ${PULL_MAX_RESPONSE_BYTES:60MB}
+  max-concurrent-documents: ${PULL_MAX_CONCURRENT_DOCUMENTS:1}
+  connections:
+    dial-core:
+      base-url: ${PULL_DIAL_CORE_BASE_URL:}
+      api-key: ${PULL_DIAL_CORE_API_KEY:}
+
 class1:
   default-limit: ${CLASS1_DEFAULT_LIMIT:10000}
   max-limit: ${CLASS1_MAX_LIMIT:100000}

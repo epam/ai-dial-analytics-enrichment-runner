@@ -13,6 +13,9 @@ import com.epam.aidial.enrichment.dlq.DlqStage;
 import com.epam.aidial.enrichment.exception.TransientChunkException;
 import com.epam.aidial.enrichment.integration.PostgresContainerSupport;
 import com.epam.aidial.enrichment.persistence.DlqItemWriter;
+import com.epam.aidial.enrichment.pull.PullConfirmTask;
+import com.epam.aidial.enrichment.pull.PullExecutor;
+import com.epam.aidial.enrichment.pull.PullRunTask;
 import com.epam.aidial.enrichment.scan.PipelineScanExecutor;
 import com.epam.aidial.enrichment.scan.PipelineScanTask;
 import com.epam.aidial.enrichment.support.EventCapture;
@@ -112,6 +115,8 @@ class ExecutionFailureLoggingIntegrationTest {
                 new Class1MaterializeTask(provider(Class1MaterializeExecutor.class, mock(Class1MaterializeExecutor.class))),
                 new GroupChunkTask(provider(GroupWorkerService.class, mock(GroupWorkerService.class)), mock(GroupFailureHandler.class)),
                 new UpsertRowsTask(provider(UpsertService.class, mock(UpsertService.class)), mock(UpsertFailureHandler.class)),
+                new PullRunTask(provider(PullExecutor.class, mock(PullExecutor.class))),
+                new PullConfirmTask(provider(PullExecutor.class, mock(PullExecutor.class))),
                 executionMdcListener, new DbSchedulerProperties(Duration.ofSeconds(45), Duration.ofMillis(100), 1, false));
         capture = EventCapture.attach();
         scheduler.start();
